@@ -272,6 +272,12 @@ partial class Workspace {
         }
         lock(this){
             Reap();
+            if(q.op=="finishSetup"){
+                // First use creates the normal workspace. Never rewrite an existing
+                // workspace or rotate its backups just for reopening the wizard.
+                if(!File.Exists(path))Save(data);
+                return "{}";
+            }
             if(q.op=="checkNetwork")return CheckNetwork(q);
             if(q.op=="configureNetwork")return ConfigureNetwork(q.settings);
             if(q.op=="clearNetwork")return ClearNetwork();
@@ -294,6 +300,7 @@ partial class Workspace {
             }
             if(q.op=="live")return json.Serialize(new{networkNames=data.profiles.Where(f=>reports.ContainsKey(f.id)).ToDictionary(f=>f.id,f=>f.name),reports,exits,health=HealthState(),data.networkOptions,jobs,notices,recovery,upgrades=data.profiles.Where(CanUpgrade).Select(p=>p.id).ToArray(),pids=running.ToDictionary(x=>x.Key,x=>x.Value.proc.Id),last=data.profiles.Where(f=>f.last!="").ToDictionary(f=>f.id,f=>f.last),live=running.Keys.ToArray(),locales=Locales(),broken=running.Where(k=>k.Value.Broken).Select(k=>k.Key).ToArray()});
             if(q.op=="state")return json.Serialize(new{
+                setupNeeded=!File.Exists(path),
                 reports,exits,health=HealthState(),data.networkOptions,jobs,notices,recovery,upgrades=data.profiles.Where(CanUpgrade).Select(p=>p.id).ToArray(),data.autoBackup,pids=running.ToDictionary(x=>x.Key,x=>x.Value.proc.Id),data.profiles,data.groups,nodes=data.nodes.Select(n=>n.Public()).ToArray(),live=running.Keys.ToArray(),
                 broken=running.Where(k=>k.Value.Broken).Select(k=>k.Key).ToArray(),choices=Engines.List(),
                 fpKey=Engines.FpKey,legacyKey=Engines.LegacyKey,zones=Fingerprint.Zones,threads=Fingerprint.Threads,

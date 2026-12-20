@@ -12,7 +12,12 @@ partial class App {
         LoadUI();
         var argv=Environment.GetCommandLineArgs();
         string mode=argv.Length>1?argv[1]:"env";
-        if(Array.IndexOf(new[]{"env","editor","privacy","hardware","location","launch","proxy","empty","narrow","small","monitor","about"},mode)<0)return 3;
+        if(Array.IndexOf(new[]{"env","editor","privacy","hardware","location","launch","proxy","empty","narrow","small","monitor","about","setup"},mode)<0)return 3;
+        if(mode=="setup"){
+            Engines.Root=Path.Combine(path,"engines");
+            XrayManager.Root=Path.Combine(path,"xray");
+            Core.Inspect();
+        }else ws.Dispatch("{\"op\":\"finishSetup\"}");
         assets["/app.js"]=Encoding.UTF8.GetBytes(Encoding.UTF8.GetString(assets["/app.js"])+"\n;window.testView='"+mode+"';\n"+File.ReadAllText("tests/ui.js"));
         string size=mode=="narrow"?"980,740":mode=="small"?"750,720":"1360,860";
         listener=new TcpListener(IPAddress.Loopback,0);listener.Start();

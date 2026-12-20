@@ -255,6 +255,9 @@ export function Panels({ panel, db, busy, error, show, act, probes, importFile, 
       content = (
         <>
           <Caption1>关闭工作台后，Proxy Browser 会留在系统托盘。单击图标重新打开，右键可退出程序。</Caption1>
+          <Button type="button" data-a="setup" disabled={busy} onClick={() => show('setup')}>
+            打开初始化向导
+          </Button>
           {db.recovery && <MessageBar intent="warning"><MessageBarBody>{db.recovery}</MessageBarBody></MessageBar>}
           <div className="between">
             <Body1Strong>退出时自动备份 · {db.autoBackup ? '已开启' : '已关闭'}</Body1Strong>

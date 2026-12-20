@@ -21,6 +21,14 @@ Get-FileHash -Algorithm SHA256 -LiteralPath '.\Proxy-Browser-0.17.0-win-x64.exe'
 
 目前 EXE 未进行 Windows 代码签名。升级前请关闭所有环境并从系统托盘退出旧版。
 
+## 首次启动
+
+首次运行需要已安装的 Chrome 或 Edge 来打开工作台。新工作区会显示初始化向导，列出可用浏览器和可选组件。已使用过的工作区可从「版本与数据 → 打开初始化向导」进入。
+
+- 缺少 Chromix 和 Xray-core 时会默认勾选这两项。Chrome for Testing 可按需勾选。已有组件会跳过，不会自动升级。
+- 点击「一键安装并开始」后才会通过本机网络从 GitHub 或 Google 下载所选组件。安装失败可重试，也可以先进入工作台。
+- 选择「稍后安装」可直接使用系统浏览器。完成或跳过后，下次启动不会再次弹出向导。
+
 ## 从源码运行
 
 准备一台 Windows x64 电脑，安装 Chrome 或 Edge。构建脚本使用 Windows 的 .NET Framework 4.x 64 位 C# 编译器。仓库包含预构建的前端资源，首次编译无需安装 Node.js。

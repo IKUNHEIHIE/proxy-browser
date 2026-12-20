@@ -452,6 +452,41 @@ body {
 .popupBody > * {
   flex-shrink: 0;
 }
+.setup .fui-DialogTitle {
+  color: #123b62;
+  background: linear-gradient(110deg, #e4f3ff, #f6fbff);
+  margin-bottom: 16px;
+}
+.setup .fui-DialogActions {
+  grid-column: 1 / -1;
+  justify-content: flex-end;
+}
+.setupHost {
+  display: grid;
+  gap: 4px;
+  color: #125a91;
+}
+.setupHost > .fui-Caption1 {
+  margin-left: 30px;
+}
+.setupList {
+  border-radius: 12px;
+  border: 1px solid #d5e7f6;
+}
+.setupItem {
+  padding: 6px 14px 12px 8px;
+}
+.setupItem + .setupItem {
+  border-top: 1px solid #e0ebf5;
+}
+.setupItem > .fui-Caption1 {
+  display: block;
+  margin-left: 32px;
+  color: #4b647f;
+}
+.setupItem .fui-MessageBar {
+  margin: 8px 0 0 8px;
+}
 .detail {
   display: grid;
   grid-template-columns: 82px 1fr;

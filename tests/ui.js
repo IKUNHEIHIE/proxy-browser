@@ -68,6 +68,26 @@
     await wait('.shell')
     await pause(160)
     verify(getComputedStyle($('.shell')).display === 'grid', 'CSS')
+    if (testView === 'setup') {
+      await wait('[data-dialog=setup]')
+      verify($('[name=chromix]').checked && $('[name=xray]').checked && !$('[name=testing]').checked, 'optional defaults')
+      verify((await rpc('state')).setupNeeded, 'first run')
+      await act('skipSetup')
+      verify(!(await rpc('state')).setupNeeded && !$('[data-dialog=setup]'), 'skip setup')
+      await act('about')
+      await act('setup')
+      await click('[name=chromix]')
+      await click('[name=xray]')
+      verify(!$('[data-a=skipSetup]'), 'no downloads selected')
+      await act('startSetup')
+      verify(!$('[data-dialog=setup]'), 'open without downloads')
+      await act('about')
+      await act('setup')
+      await pause(350)
+      verify(!violations.size, 'CSP ' + [...violations].join(','))
+      await rpc('group', { name: 'UI-PASS' })
+      return
+    }
     if (testView === 'launch') {
       await act('new')
       verify($(field('engine')).value === (await rpc('state')).fpKey, 'Chromix default')

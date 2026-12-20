@@ -3,6 +3,43 @@ import assert from 'node:assert/strict'
 import { exportConfig, readConfig, initialForm, prepare, pages, tags, summary } from '../frontend/model.mjs'
 import { adapterProblem, graphicsStatus, compatibility } from '../frontend/gpu.mjs'
 import { engineAdvice, engineChoices, graphicsDefaults, review, previewRows } from '../frontend/model.mjs'
+import { setupOptions, installSelected } from '../frontend/setup.mjs'
+
+test('setup skips installed components and does not query unselected releases', async () => {
+  const state = {
+    fpKey: 'CMX 123', choices: [{ key: 'CMX 123', version: '123' }, { key: 'CFT 456', version: '456' }],
+    corePath: 'xray.exe', core: 'Xray 1.2.3',
+  }
+  const calls = []
+  const record = (...args) => calls.push(args)
+  assert.deepEqual(setupOptions(state).map((o) => o.installed), ['123', '1.2.3', '456'])
+  await installSelected(state, ['chromix', 'xray', 'testing'], record, record)
+  await installSelected({ ...state, choices: [] }, [], record, record)
+  assert.deepEqual(calls, [])
+  assert.equal(setupOptions({ ...state, core: 'Xray 校验失败' })[1].installed, '')
+})
+
+test('setup continues after one failed download and retries only missing components', async () => {
+  const state = { fpKey: 'CMX 123', choices: [] }
+  const calls = []
+  const steps = []
+  async function rpc(op, data) {
+    calls.push([op, data])
+    if (op === 'install' && calls.length === 1) throw Error('offline')
+    if (op === 'xrayLatest') return { version: '1.2.3' }
+    if (op === 'catalog') return { version: '456' }
+    return {}
+  }
+  const report = (item, index, total) => steps.push([item.id, index, total])
+  const failed = await installSelected(state, ['chromix', 'xray', 'testing'], rpc, report)
+  assert.deepEqual(failed, { chromix: 'offline' })
+  assert.deepEqual(steps, [['chromix', 1, 3], ['xray', 2, 3], ['testing', 3, 3]])
+  assert.deepEqual(await installSelected(state, Object.keys(failed), rpc, report), {})
+  assert.deepEqual(calls, [
+    ['install', { id: state.fpKey }], ['xrayLatest', undefined], ['xrayInstall', { key: '1.2.3' }],
+    ['catalog', undefined], ['install', { id: '456' }], ['install', { id: state.fpKey }],
+  ])
+})
 
 const db = {
   fpKey: 'CMX',

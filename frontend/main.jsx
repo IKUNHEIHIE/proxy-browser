@@ -64,6 +64,7 @@ import { readAdapter, adapterProblem } from './gpu.mjs'
 import { Records } from './records.jsx'
 import { Panels } from './panels.jsx'
 import { Editor } from './editor.jsx'
+import { Setup } from './setup.jsx'
 
 import { theme } from './theme.mjs'
 const renderer = createDOMRenderer(document, {
@@ -154,6 +155,7 @@ function Workspace() {
     poll.current++
     report(state)
     lastRevision.current = state.health.checkRevision
+    if (!db && state.setupNeeded) setPanel({ kind: 'setup' })
     setDB(state)
     setFilters((f) => ({
       ...f,
@@ -687,7 +689,14 @@ function Workspace() {
           }
         }}
       />
-      {panel &&
+      {panel?.kind === 'setup' ? (
+        <Setup {...context} refresh={refresh} finish={async (installed = false) => {
+          await rpc('finishSetup')
+          await refresh()
+          setPanel(null)
+          if (installed) notify('所选组件已安装，可以新建环境了。', 'success')
+        }} />
+      ) : panel &&
         (['edit', 'copy', 'new', 'many'].includes(panel.kind) ? (
           <Editor {...context} key={panel.kind} />
         ) : (

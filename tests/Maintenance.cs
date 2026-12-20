@@ -107,6 +107,12 @@ class Maintenance {
         var w=new Workspace(root);
         var json=new JavaScriptSerializer();
         Func<object,string> send=q=>w.Dispatch(json.Serialize(q));
+        Check(send(new{op="state"}).Contains("\"setupNeeded\":true"),"new workspace needs setup");
+        send(new{op="finishSetup"});
+        w=new Workspace(root);
+        Check(send(new{op="state"}).Contains("\"setupNeeded\":false"),"setup persists across restarts");
+        send(new{op="finishSetup"});
+        Check(!File.Exists(Path.Combine(root,"workspace.json.bak")),"reopened setup preserves backups");
         send(new{op="add",items=new[]{new{name="A"},new{name="B"}}});
         var id=w.data.profiles[0].id;var other=w.data.profiles[1].id;
         string config=Path.Combine(root,"workspace.json");
