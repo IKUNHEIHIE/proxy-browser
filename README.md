@@ -11,6 +11,16 @@ Proxy Browser 让你在同一台电脑上为不同项目创建独立的浏览器
 
 ![Proxy Browser 0.17 工作台，使用临时示例数据](docs/工作台017.png)
 
+## 下载 Windows 版
+
+在 [GitHub Releases](https://github.com/IKUNHEIHIE/proxy-browser/releases/latest) 下载同一版本的 `Proxy-Browser-版本号-win-x64.exe` 和 `SHA256SUMS.txt`。在下载目录打开 PowerShell，将下方文件名换成实际下载的版本。输出的 SHA-256 应与校验文件中该 EXE 对应的一行一致。如果不一致，请勿运行。
+
+```powershell
+Get-FileHash -Algorithm SHA256 -LiteralPath '.\Proxy-Browser-0.17.0-win-x64.exe'
+```
+
+目前 EXE 未进行 Windows 代码签名。升级前请关闭所有环境并从系统托盘退出旧版。
+
 ## 从源码运行
 
 准备一台 Windows x64 电脑，安装 Chrome 或 Edge。构建脚本使用 Windows 的 .NET Framework 4.x 64 位 C# 编译器。仓库包含预构建的前端资源，首次编译无需安装 Node.js。
@@ -60,6 +70,20 @@ npm.cmd test
 - `frontend/` 是 React 源码。已安装本地构建依赖时，`build.cmd` 会打包前端。提交界面变更时请同步更新 `src/app.js` 和 `src/inspect.html`。
 - `src/` 包含 C# 后端、工作台资源和托盘代码。应用图标的 SVG、PNG 和 ICO 位于 `assets/`。
 - `tests\tray.cmd` 使用临时工作区测试桌面窗口与托盘。完整网络和界面测试还需要独立 Xray-core、对应浏览器及其他依赖。部分测试会联网，运行前请查看相关指南和脚本。
+
+## 自动构建与发布
+
+[Windows 构建工作流](https://github.com/IKUNHEIHIE/proxy-browser/actions/workflows/windows.yml) 会在向 `main` 推送、提交面向 `main` 的拉取请求或手动运行时执行测试、重新编译并打包。可在运行详情的 Artifacts 下载构建包，保留 14 天。这些操作不会创建 Release。
+
+只有推送新的 `v主版本.次版本.补丁版本` 标签才会自动发布正式版。维护者先同步 `package.json`、`package-lock.json`、`src/App.cs` 的程序集与文件版本（末尾追加 `.0`），更新界面版本并提交重新构建的前端资源。确认 `main` 构建通过后，在对应提交上执行以下命令。
+
+```powershell
+$tag = 'v' + (Get-Content -Raw package.json | ConvertFrom-Json).version
+git tag -a $tag -m "Proxy Browser $tag"
+if ($LASTEXITCODE -eq 0) { git push origin "refs/tags/$tag" }
+```
+
+标签构建通过版本检查后，工作流会重新核验 EXE 和 `LICENSES.txt` 的 SHA-256，再连同 `SHA256SUMS.txt` 一起发布。已有 Release 不会被覆盖。要在本地预览附件，可在完成 `.\build.cmd release` 后用 PowerShell 7 运行 `.\scripts\package-release.ps1`，文件位于 `dist/release/`。
 
 ## 许可
 

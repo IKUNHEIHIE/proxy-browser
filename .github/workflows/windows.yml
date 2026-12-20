@@ -1,0 +1,106 @@
+name: Windows build and release
+
+on:
+  push:
+    branches: [main]
+    tags: ['v[0-9]+.[0-9]+.[0-9]+']
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    if: github.event_name != 'push' || !github.event.deleted
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+          package-manager-cache: false
+      - run: npm.cmd ci --no-audit --no-fund
+      - run: npm.cmd test
+      - name: Compile frontend and Windows application
+        run: .\build.cmd release
+      - name: Check embedded bundles against source
+        run: git diff --exit-code --stat -- src/app.js src/inspect.html
+      - name: Test backup and recovery
+        run: .\tests\maintenance.cmd
+      - name: Test environment drafts
+        run: .\tests\maintenance.cmd --draft
+      - name: Check versions and package files
+        run: |
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            .\scripts\package-release.ps1 -Tag $env:GITHUB_REF_NAME
+          } else {
+            .\scripts\package-release.ps1
+          }
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: proxy-browser-win-x64
+          path: |
+            dist/release/Proxy-Browser-*-win-x64.exe
+            dist/release/LICENSES.txt
+            dist/release/SHA256SUMS.txt
+          if-no-files-found: error
+          retention-days: 14
+
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && !github.event.deleted
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: proxy-browser-win-x64
+          path: release
+      - name: Verify downloaded files and prepare notes
+        working-directory: release
+        shell: bash
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          exe="Proxy-Browser-$version-win-x64.exe"
+          hash=$(sha256sum "$exe" | cut -d ' ' -f1)
+          license_hash=$(sha256sum LICENSES.txt | cut -d ' ' -f1)
+          printf '%s  %s\n' "$hash" "$exe" "$license_hash" LICENSES.txt | diff -u SHA256SUMS.txt -
+          cat > notes.md <<EOF
+          ## Windows x64 免安装版
+
+          下载 **$exe**，双击即可启动。请准备 .NET Framework 4.x 和 Chrome 或 Edge。程序不含浏览器或 Xray-core。升级前请关闭所有环境并从托盘退出旧版。
+
+          出口 IP、DNS 和 WebRTC 检测默认开启，会访问 ipify、dnsleak.dev 和 Google STUN。可在首次打开环境前进入「环境管理 → 网络检测」关闭。[使用与隐私说明]($GITHUB_SERVER_URL/$GITHUB_REPOSITORY/tree/$GITHUB_REF_NAME#隐私与使用边界)
+
+          ## 校验下载文件
+
+          此版本未进行 Windows 代码签名。下载目录下可用 PowerShell 检查 SHA-256，结果应与下方及 SHA256SUMS.txt 中的值一致。
+
+              Get-FileHash -Algorithm SHA256 -LiteralPath '$exe'
+
+              $hash
+
+          LICENSES.txt 包含许可和第三方组件说明。
+          EOF
+      - name: Publish release for the original tag
+        working-directory: release
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          current=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_REF_NAME" --jq .sha)
+          if [[ "$current" != "$GITHUB_SHA" ]]; then
+            echo "::error::The tag no longer points to the build commit."
+            exit 1
+          fi
+          gh release create "$GITHUB_REF_NAME" --verify-tag --repo "$GITHUB_REPOSITORY" \
+            --title "Proxy Browser $version · Windows x64" --notes-file notes.md --generate-notes \
+            "Proxy-Browser-$version-win-x64.exe" LICENSES.txt SHA256SUMS.txt
