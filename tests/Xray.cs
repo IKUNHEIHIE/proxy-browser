@@ -4,6 +4,7 @@ using System.Linq;
 using System.Net;
 using System.Text;
 using System.Web.Script.Serialization;
+using Map=System.Collections.Generic.Dictionary<string,object>;
 class XrayTest{
     static void Assert(bool condition,string name){
         if(!condition)throw new Exception(name);
@@ -12,6 +13,49 @@ class XrayTest{
     static void Reject(Action action,string name){
         try{action();}catch{Assert(true,name);return;}
         throw new Exception("Expected rejection: "+name);
+    }
+    static void SocksLinks(){
+        var js=new JavaScriptSerializer();
+        Func<string,string> encode=value=>Convert.ToBase64String(Encoding.UTF8.GetBytes(value));
+        Action<string,string,string> check=(link,user,pass)=>{
+            var route=new Route(link);
+            var settings=js.Deserialize<Map>(js.Serialize(route.outbound["settings"]));
+            var server=(Map)((System.Collections.IList)settings["servers"])[0];
+            var account=(Map)((System.Collections.IList)server["users"])[0];
+            Assert(route.kind=="SOCKS5"&&(string)route.outbound["protocol"]=="socks"&&
+                (string)account["user"]==user&&(string)account["pass"]==pass,"SOCKS5 credentials round trip");
+            Core.Validate(route);
+        };
+        string token=encode("fixture1:test-password-123456").TrimEnd('=');
+        string example="socks://"+token+"@example.invalid:8444#test%E8%8A%82%E7%82%B9-1";
+        check(example,"fixture1","test-password-123456");
+        check(example.Replace("socks://",@"socks\://"),"fixture1","test-password-123456");
+        string secret="???>>>:@/%23密码!";
+        string padded=encode("ab:"+secret);
+        Assert(padded.Contains("/")&&padded.Contains("+")&&padded.Contains("="),"exercise Base64 URI delimiters");
+        check("socks5://"+padded+"@[::1]:1080","ab",secret);
+        check("socks5://"+Uri.EscapeDataString(padded)+"@localhost:1080","ab",secret);
+        check("SOCKS://"+padded.Replace('+','-').Replace('/','_').TrimEnd('=')+"@localhost:1080","ab",secret);
+        check("socks5://test%40demo:foo%3Abar%2520@localhost:1080","test@demo","foo:bar%20");
+        Assert(new Route("socks://127.0.0.1:1080#note@example.invalid").kind=="SOCKS5","no authentication with @ in label");
+        Reject(()=>new Route("socks://"+encode("missing-colon")+"@localhost:1080"),"invalid encoded account");
+        Reject(()=>new Route("socks5://"+encode(":password")+"@localhost:1080"),"empty encoded user");
+        Reject(()=>new Route("socks5://"+encode("a:b\nc")+"@localhost:1080"),"control character");
+        Reject(()=>new Route("socks://not*base64@localhost:1080"),"invalid Base64");
+        Reject(()=>new Route("http://"+token+"@localhost:1080"),"HTTP syntax unchanged");
+        var root=Path.GetFullPath(Path.Combine(".work","socks-import-"+Guid.NewGuid().ToString("N")));
+        var w=new Workspace(root);
+        Func<object,string> send=q=>w.Dispatch(js.Serialize(q));
+        send(new{op="node",link=example});
+        var first=w.data.nodes.Single();
+        Assert(first.name=="test节点-1"&&first.address=="example.invalid:8444","single node label and endpoint");
+        send(new{op="importNodes",link=encode(example+"\n"+example.Replace(":8444",":1080"))});
+        Assert(w.data.nodes.Count==2,"encoded batch and duplicate");
+        send(new{op="save",profile=new Profile{name="Local",engine="Chrome",requireProxy=true},link=example.Replace(":8444",":1081")});
+        var saved=new Workspace(root);
+        Assert(saved.data.nodes.Count==3&&saved.data.profiles.Single().proxy==saved.data.nodes.Last().id,"inline proxy saved");
+        var contents=send(new{op="state"})+File.ReadAllText(Path.Combine(root,"workspace.json"));
+        Assert(!contents.Contains(token)&&!contents.Contains("test-password-123456"),"no credentials in public state or plaintext workspace");
     }
     static void Regression(){
         var root=Path.GetFullPath(Path.Combine(".work","proxy-"+Guid.NewGuid().ToString("N")));
@@ -67,6 +111,7 @@ class XrayTest{
     }
     public static int Main(string[] args){
         try{
+            if(args.Length==1&&args[0]=="socks"){Core.Inspect();SocksLinks();return 0;}
             if(args.Length==0){Console.WriteLine(XrayManager.Inspect());Regression();return 0;}
             if(args[0]=="fetch"){
                 var preview=new Subscription{secret=Node.Protect("https://raw.githubusercontent.com/XTLS/Xray-core/main/README.md")};

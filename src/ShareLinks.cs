@@ -13,6 +13,34 @@ partial class Route {
             return new UTF8Encoding(false,true).GetString(Convert.FromBase64String(s.PadRight((s.Length+3)/4*4,'=')));
         }catch{throw new Exception("Base64 分享内容无效。");}
     }
+    // Standard Base64 can include '/', which Uri would interpret as a path
+    // delimiter. Separate encoded credentials before parsing the endpoint.
+    static string[] SocksAccount(ref string link){
+        if(link.StartsWith(@"socks\://",StringComparison.OrdinalIgnoreCase)||
+           link.StartsWith(@"socks5\://",StringComparison.OrdinalIgnoreCase))
+            link=link.Remove(link.IndexOf('\\'),1);
+        if(!link.StartsWith("socks://",StringComparison.OrdinalIgnoreCase)&&
+           !link.StartsWith("socks5://",StringComparison.OrdinalIgnoreCase))return null;
+        int start=link.IndexOf(':')+3;
+        int end=link.IndexOfAny(new[]{'?','#'},start);
+        if(end<0)end=link.Length;
+        int at=link.IndexOf('@',start,end-start);
+        if(at<0)return null;
+        const string invalid="SOCKS5 认证格式无效。请使用 user:password 或其 Base64 编码，再接 @主机:端口。";
+        if(at==start||link.LastIndexOf('@',end-1,end-start)!=at)throw new Exception(invalid);
+        string raw=link.Substring(start,at-start);
+        if(raw.Contains(":"))return null; // Keep ordinary URI escaping and password colons.
+        string encoded=Decode(raw);
+        if(encoded.Any(Char.IsWhiteSpace))throw new Exception(invalid);
+        string account;
+        try{account=Base64(encoded);}
+        catch(Exception){throw new Exception(invalid);}
+        var parts=account.Split(new[]{':'},2);
+        if(parts.Length!=2||parts[0].Length==0||parts[1].Length==0||account.Any(Char.IsControl))
+            throw new Exception(invalid);
+        link=link.Remove(start,at+1-start);
+        return parts;
+    }
     void Shadowsocks(string link){
         var split=link.Substring(5).Split(new[]{'#'},2);
         var raw=split[0];

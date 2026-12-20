@@ -43,6 +43,7 @@ partial class Route {
         string cipher=null;
         if(link.StartsWith("ss://",StringComparison.OrdinalIgnoreCase)){Shadowsocks(link);return;}
         if(link.StartsWith("vmess://",StringComparison.OrdinalIgnoreCase))link=VMess(link,out cipher);
+        var encodedAccount=SocksAccount(ref link);
         if(
            !Uri.TryCreate(link,UriKind.Absolute,out u) || u.Port<1 || u.Port>65535 ||
            String.IsNullOrEmpty(u.Host) || (u.AbsolutePath!="/" && u.AbsolutePath!=""))
@@ -56,7 +57,9 @@ partial class Route {
             if(q.Count>0)throw new Exception("HTTP 与 SOCKS5 链接不支持查询参数。");
             kind=proto=="http"?"HTTP":"SOCKS5";
             var server=new Map{{"address",host},{"port",u.Port}};
-            if(u.UserInfo.Length>0){
+            if(encodedAccount!=null){
+                server["users"]=new[]{new {user=encodedAccount[0],pass=encodedAccount[1]}};
+            }else if(u.UserInfo.Length>0){
                 var parts=u.UserInfo.Split(new[]{':'},2);
                 if(parts.Length<2 || parts[0].Length==0)throw new Exception("认证格式应为 user:password@host:port。");
                 server["users"]=new[]{new {user=Decode(parts[0]), pass=Decode(parts[1])}};
