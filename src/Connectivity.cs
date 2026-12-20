@@ -55,6 +55,18 @@ static class Connectivity {
             return res;
         }
     }
+    // The startup check must use the very same core and port as the upcoming browser.
+    internal static ProbeResult CheckRoute(Core core){
+        var res=Request(core,"cp.cloudflare.com");
+        if(!res.ok && core.Alive){
+            var second=Request(core,"www.gstatic.com");
+            if(!second.ok)second.detail="Cloudflare · "+res.detail+" / Google · "+second.detail;
+            res=second;
+        }
+        if(!core.Alive){res.ok=false;res.detail="Xray 意外退出";}
+        res.checkedAt=DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
+        return res;
+    }
     public static ProbeResult Check(Node node){
         if(!Slots.Wait(0))throw new Exception("已有两项测试正在运行，请稍后重试。");
         string stage="节点配置无法读取，请重新保存节点";
@@ -65,15 +77,7 @@ static class Connectivity {
             Core.Validate(route);
             using(var core=new Core(route)){
                 stage="无法执行 HTTPS 测试";
-                var res=Request(core,"cp.cloudflare.com");
-                if(!res.ok && core.Alive){
-                    var second=Request(core,"www.gstatic.com");
-                    if(!second.ok)second.detail="Cloudflare · "+res.detail+" / Google · "+second.detail;
-                    res=second;
-                }
-                if(!core.Alive){res.ok=false;res.detail="Xray 意外退出";}
-                res.checkedAt=DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss");
-                return res;
+                return CheckRoute(core);
             }
         }catch(FileNotFoundException){return new ProbeResult{detail="缺少 Windows 系统 curl.exe",checkedAt=DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")};}
         catch(Exception){return new ProbeResult{detail=stage,checkedAt=DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")};}

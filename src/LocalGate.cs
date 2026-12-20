@@ -75,7 +75,9 @@ sealed class LocalGate : IDisposable {
             return false;
         }finally{CloseHandle(h);}
     }
-    public LocalGate(Process proc,int target,string pass){
+    readonly UdpLink udp;
+    public LocalGate(Process proc,int target,string pass,UdpLink link=null){
+        udp=link;
         xray=proc;backend=target;
         auth=Credentials(pass);
         listener.ExclusiveAddressUse=true;
@@ -117,6 +119,11 @@ sealed class LocalGate : IDisposable {
                 b.Write(auth,0,auth.Length);
                 if(b.ReadByte()!=1||b.ReadByte()!=0)return;
                 a.Write(new byte[]{5,0},0,2);
+                if(udp!=null&&udp.turn!=""&&UdpLink.IsTurn(a,b)){
+                    upstream.Close();
+                    await udp.Serve(c,xray).ConfigureAwait(false);
+                    return;
+                }
                 var send=a.CopyToAsync(b,16384);
                 var receive=b.CopyToAsync(a,16384);
                 await Task.WhenAny(send,receive).ConfigureAwait(false);

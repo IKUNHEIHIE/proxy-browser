@@ -14,8 +14,8 @@ using System.Collections.Generic;
 [assembly: AssemblyTitle("Proxy Browser")]
 [assembly: AssemblyProduct("Proxy Browser")]
 [assembly: AssemblyDescription("Proxy Browser")]
-[assembly: AssemblyVersion("0.17.0.0")]
-[assembly: AssemblyFileVersion("0.17.0.0")]
+[assembly: AssemblyVersion("0.21.0.0")]
+[assembly: AssemblyFileVersion("0.21.0.0")]
 
 partial class App {
     static Workspace ws;
@@ -101,15 +101,15 @@ partial class App {
         using(var again=new EventWaitHandle(false,EventResetMode.AutoReset,@"Local\IsletShow_v1")){
             if(!owner){
                 EventWaitHandle current;
-                if(EventWaitHandle.TryOpenExisting(@"Local\ProxyBrowserReady_v17",out current)){
+                if(EventWaitHandle.TryOpenExisting(@"Local\ProxyBrowserReady_v18",out current)){
                     current.Dispose();again.Set();return;
                 }
                 while(!owner){
-                    if(MessageBox.Show("旧版程序仍在使用此工作区。请先保存内容，关闭旧版工作台及其环境后重试。","Proxy Browser 0.17",MessageBoxButtons.RetryCancel)!=DialogResult.Retry)return;
+                    if(MessageBox.Show("旧版程序仍在使用此工作区。请先保存内容，关闭旧版工作台及其环境后重试。","Proxy Browser 0.21",MessageBoxButtons.RetryCancel)!=DialogResult.Retry)return;
                     try{owner=gate.WaitOne(1500);}catch(AbandonedMutexException){owner=true;}
                 }
             }
-            using(var ready=new EventWaitHandle(false,EventResetMode.ManualReset,@"Local\ProxyBrowserReady_v17"))
+            using(var ready=new EventWaitHandle(false,EventResetMode.ManualReset,@"Local\ProxyBrowserReady_v18"))
             try{
                 Core.Inspect();
                 ws=new Workspace(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"IsletBrowser"));

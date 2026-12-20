@@ -18,9 +18,12 @@ class DefaultReview {
             int attempts=3;
             for(int i=0;i<attempts;i++) {
                 var p=new Workspace(dir).data.profiles.Single(x=>x.id==saved.id);
+                if(!p.portGuard||p.portAllow!="")throw new Exception("Unexpected port defaults");
+                // Only this per-launch test copy may reach the loopback report collector.
+                p.portAllow=new Uri(args[1]).Port.ToString(CultureInfo.InvariantCulture);
                 SessionLocale session;
                 bool offline=i==2;
-                var launch=LocalePolicy.Resolve(p,()=>offline?"{}":"{\"success\":true,\"country_code\":\"JP\",\"timezone\":{\"id\":\"Asia/Tokyo\"}}",out session);
+                var launch=LocalePolicy.Resolve(p,()=>offline?"{}":"{\"success\":true,\"latitude\":35.6,\"longitude\":139.7,\"country_code\":\"JP\",\"timezone\":{\"id\":\"Asia/Tokyo\"}}",out session);
                 if(offline&&(session.warning==""||launch.lang==""||p.lang!=""||p.timezone!=""))
                     throw new Exception("Fallback not explicit or persisted unexpectedly");
                 if(offline&&LocalePolicy.Languages.Contains(CultureInfo.CurrentUICulture.Name)&&launch.lang!=CultureInfo.CurrentUICulture.Name)

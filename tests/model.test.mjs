@@ -1,9 +1,28 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { exportConfig, readConfig, initialForm, prepare, pages, tags, summary } from '../frontend/model.mjs'
-import { adapterProblem, graphicsStatus, compatibility } from '../frontend/gpu.mjs'
-import { engineAdvice, engineChoices, graphicsDefaults, review, previewRows } from '../frontend/model.mjs'
+import { adapterProblem, graphicsStatus, compatibility, renderPath } from '../frontend/gpu.mjs'
+import { engineAdvice, engineChoices, graphicsDefaults, review, previewRows, canvasMode, rtcMode } from '../frontend/model.mjs'
 import { setupOptions, installSelected } from '../frontend/setup.mjs'
+import { observations, parseBaseline, changes } from '../frontend/baseline.mjs'
+
+test('local comparison includes both contexts and excludes private configuration', () => {
+  const values = observations([
+    { title: '文本宽度摘要', left: 'p', right: 'w' },
+    { title: '时区', left: 'Asia/Shanghai' },
+    { title: '位置', left: 'do not store' },
+  ])
+  assert.deepEqual(Object.values(values), ['p', 'w', 'Asia/Shanghai'])
+  const saved = { code: 'AABB1234', time: 12, values }
+  assert.deepEqual(parseBaseline(JSON.stringify(saved)), saved)
+  assert.equal(parseBaseline(null), null)
+  assert.throws(() => parseBaseline('null'))
+  assert.throws(() => parseBaseline(JSON.stringify({ ...saved, values: { url: 'private' } })))
+  assert.deepEqual(changes(values, values), [])
+  assert.deepEqual(changes(values, { '文本宽度摘要': 'p', '时区': 'UTC' }), [
+    ['文本宽度摘要 · Worker', 'w', '未取得'], ['时区', 'Asia/Shanghai', 'UTC'],
+  ])
+})
 
 test('setup skips installed components and does not query unselected releases', async () => {
   const state = {
@@ -51,7 +70,72 @@ const db = {
   memorySizes: ['4', '8', '16', '32'],
   gpuModels: [{ name: 'NVIDIA GeForce RTX 5060 Laptop GPU', architecture: 'blackwell' }],
 }
-const blank = () => initialForm(db, {}, 'new', '*')
+// Legacy format fixtures do not opt in to the 0.20 port guard.
+const blank = () => ({...initialForm(db, {}, 'new', '*'),portGuard:false})
+test('environment controls are checked on import and save, local records stay private',()=>{
+  const catalog={...db,launchSwitches:['--disable-notifications','--disable-pinch']}
+  const form={...blank(),cpu:'native',ram:'native',noWebGPU:true,preferGPU:true,dnt:'on',
+    localName:'DESK-23',localMac:'02-aa-bb-12-34-56',portGuard:true,portAllow:'80,443，3000',
+    launchOptions:'--disable-notifications\n--disable-pinch'}
+  const p=prepare(form,'new',catalog)[1].profile
+  assert.equal(p.localMac,'02-AA-BB-12-34-56')
+  const config=exportConfig([p],catalog)
+  assert.equal(config.format,'islet-12')
+  assert.ok(!JSON.stringify(config).includes('DESK-23')&&!JSON.stringify(config).includes('AA-BB'))
+  const saved=readConfig(config,catalog)[0]
+  for(const k of ['cpu','ram','dnt','portAllow','portGuard','noWebGPU','preferGPU','launchOptions'])
+    assert.equal(saved[k],p[k])
+  assert.throws(()=>readConfig({...config,format:'islet-11'},catalog))
+  const copied=initialForm(catalog,{...p,name:'old'},'copy','*')
+  assert.ok(!copied.localName&&!copied.localMac)
+  for(const patch of [{portAllow:'01'},{portAllow:'80,80'},{portAllow:'1-100'},{portAllow:'65536'},
+    {portGuard:false},{noWebGPU:'false'},{launchOptions:'--remote-debugging-port=9222'},
+    {launchOptions:'--disable-notifications --no-sandbox'},{preferGPU:true,noGPU:true},
+    {dnt:'yes'},{localMac:'bad'},{localName:'x y'},{engine:'Chrome'}]){
+    assert.throws(()=>prepare({...form,...patch},'new',catalog),JSON.stringify(patch))
+    assert.throws(()=>readConfig({...config,items:[{...saved,...patch}]},catalog))
+  }
+})
+test('disabling WebGPU still requires both contexts to have a known verdict',()=>{
+  const unavailable={adapter:{state:'无适配器'}}
+  const bounds={width:1200,height:800,availWidth:1200,availHeight:750,innerWidth:800,innerHeight:600,outerWidth:900,outerHeight:650}
+  const issues=w=>compatibility(unavailable,w,bounds,false,true).filter(s=>s.includes('无法获得 WebGPU'))
+  assert.equal(issues(unavailable).length,0)
+  for(const state of ['可用','检测超时','查询失败'])assert.equal(issues({adapter:{state}}).length,1)
+})
+test('WebRTC defaults, legacy explicit choices, policy import and round trip', () => {
+  for (const mode of ['new','many']) {
+    const fresh=initialForm(db,{},mode,'*')
+    assert.equal(rtcMode(fresh,false),'tcp')
+    assert.equal(canvasMode(fresh,true),'frames')
+    assert.equal(fresh.varyCanvas,false)
+  }
+  const old = initialForm(db,{engine:'CMX',name:'old',restrictRtc:false,varyCanvas:false},'edit','*')
+  assert.equal(rtcMode(old,false),'native')
+  assert.equal(rtcMode(old,true),'tcp')
+  assert.equal(canvasMode(old,true),'native')
+  const f = {...blank(),proxy:'node',canvasFrames:true,canvasAllow:'editor.example.com',varyCanvas:false,rtcPolicy:'relay',probeUdp:true}
+  const p = prepare(f,'new',db)[1].profile
+  const file = exportConfig([p],db)
+  assert.equal(file.format,'islet-11')
+  const item = readConfig(file,db)[0]
+  assert.equal(rtcMode(item,true),'relay')
+  assert.equal(canvasMode(item,true),'frames')
+  assert.ok(item.probeUdp)
+  assert.equal(item.canvasAllow,'editor.example.com')
+  for (const invalid of ['*','https://bad.example','example.com:444','app.example/a','a..b','*.'+'example.com'])
+    assert.throws(()=>prepare({...f,canvasAllow:invalid},'new',db))
+  const udp = prepare({...f,rtcPolicy:'udp',turnIp:'9.9.9.9'},'new',db)[1].profile
+  assert.equal(readConfig(exportConfig([udp],db),db)[0].turnIp,'9.9.9.9')
+  for(const bad of ['', 'server.example.org', '999.0.1.0', '0.0.0.01', '9.9.9.9:3478', '127.0.0.1', '192.168.0.1'])
+    assert.throws(()=>prepare({...f,rtcPolicy:'udp',turnIp:bad},'new',db))
+  assert.throws(()=>readConfig({...file,format:'islet-10'},db))
+  for (const patch of [{rtcPolicy:'unknown'},{rtcPolicy:'off'},{rtcPolicy:true},{probeUdp:'false'},
+    {restrictRtc:false},{proxy:''},{canvasFrames:'true'},{blockCanvas:true},{varyCanvas:true}]){
+    assert.throws(()=>readConfig({...file,items:[{...item,...patch}]},db))
+    assert.throws(()=>prepare({...f,...patch},'new',db))
+  }
+})
 test('new and bulk select the first available engine in dropdown order', () => {
   const keys = ['Edge', 'CFT 159', 'FPC', 'CFT 158', 'Chrome', 'CMX']
   const all = { ...db, choices: keys.map((key) => ({ key })) }
@@ -62,7 +146,9 @@ test('new and bulk select the first available engine in dropdown order', () => {
       assert.deepEqual(engineChoices(available, mode).map((c) => c.key), expected.slice(i))
       const form = initialForm(available, {}, mode, '*')
       assert.equal(form.engine, expected[i] ?? '')
-      assert.equal(form.warp, i === 0)
+      assert.equal(form.warp, false)
+      assert.equal(form.varyFonts, false)
+      assert.equal(form.noGPU, false)
       assert.equal(form.colorProfile, i === 0 ? 'srgb' : '')
     }
   }
@@ -76,17 +162,25 @@ test('edits and copies keep the saved engine even if no longer installed', () =>
       assert.equal(form.warp, false)
     }
 })
-test('new environments deny location, edits and copies retain previous permissions', () => {
-  for (const mode of ['new', 'many']) assert.equal(initialForm(db, {}, mode, '*').geo, 'block')
+test('new environments use IP location with prompt, edits and copies retain previous permissions', () => {
+  for (const mode of ['new', 'many']) {
+    const form = initialForm(db, {}, mode, '*')
+    const saved = prepare({ ...form, name: 'A', names: 'A\nB' }, mode, db)[1]
+    for (const profile of saved.items ?? [saved.profile]) {
+      assert.equal(profile.geo, 'ip')
+      assert.equal(profile.geoAllow, false)
+    }
+  }
   for (const mode of ['edit', 'copy']) {
     assert.equal(initialForm(db, { name: 'old' }, mode, '*').geo, '')
+    assert.equal(initialForm(db, { name: 'old', geo: 'block' }, mode, '*').geo, 'block')
     assert.equal(initialForm(db, { name: 'old', geo: 'ip', geoAllow: true }, mode, '*').geoAllow, true)
   }
 })
 test('locked proxy cannot be removed accidentally, downgrade fails', () => {
   for (const proxy of ['system', ''])
     assert.throws(() => prepare({ ...blank(), requireProxy: true, proxy }, 'new', db))
-  const p = prepare({ ...blank(), requireProxy: true, proxy: 'node', restrictRtc: false }, 'new', db)[1]
+  const p = prepare({ ...blank(), canvasFrames:false, requireProxy: true, proxy: 'node', restrictRtc: false }, 'new', db)[1]
     .profile
   assert.ok(p.requireProxy && p.restrictRtc)
   const file = exportConfig([p], db)
@@ -129,6 +223,7 @@ test('engine reminders compare numeric versions without claiming patch status', 
 test('location modes round-trip, keep manual coordinates out of other modes and preserve old formats', () => {
   const p = {
     ...blank(),
+    canvasFrames:false,
     engine: 'CMX',
     geo: 'custom',
     geoAllow: true,
@@ -143,7 +238,7 @@ test('location modes round-trip, keep manual coordinates out of other modes and 
       custom,
       { ...custom, geo: 'ip' },
       { ...custom, geo: 'block' },
-      prepare({ ...blank(), geo: '' }, 'new', db)[1].profile,
+      prepare({ ...blank(), canvasFrames:false, geo: '' }, 'new', db)[1].profile,
     ],
     db,
   )
@@ -172,7 +267,7 @@ test('location modes round-trip, keep manual coordinates out of other modes and 
 })
 // Older fixtures start from system Chrome with manual locale settings.
 const profile = (patch) =>
-  prepare({ ...blank(), engine: 'Chrome', ...graphicsDefaults('Chrome', db),
+  prepare({ ...blank(), canvasFrames:false, engine: 'Chrome', ...graphicsDefaults('Chrome', db),
     ipLang: false, ipZone: false, geo: '', ...patch }, 'new', db)[1].profile
 
 test('new profiles follow IP where supported and older profiles retain manual preferences', () => {
@@ -278,10 +373,14 @@ test('graphics presets round-trip with mixed engines and stay out of older forma
   const copy = initialForm(db, { ...p, name: 'Graphics' }, 'copy', '*')
   assert.ok(copy.warp && copy.colorProfile === 'srgb')
 })
-test('new Chromix profiles use protected graphics, old profiles stay unchanged', () => {
+test('new Chromix profiles use automatic rendering and system fonts, old settings survive', () => {
   const only = { ...db, choices: [{ key: 'CMX' }] }
   const fresh = initialForm(only, {}, 'new', '*')
-  assert.ok(fresh.warp && fresh.colorProfile === 'srgb')
+  assert.ok(!fresh.warp && !fresh.varyFonts && fresh.colorProfile === 'srgb')
+  for (const mode of ['edit', 'copy']) {
+    const saved = initialForm(only, { name: 'prior', engine: 'CMX', warp: true, varyFonts: true }, mode, '*')
+    assert.ok(saved.warp && saved.varyFonts)
+  }
   const old = initialForm(only, { id: 'x', engine: 'CMX' }, 'edit', '*')
   assert.ok(!old.warp && !old.colorProfile)
   assert.equal(exportConfig([profile({ engine: 'CMX' })], db).format, 'islet-4')
@@ -308,6 +407,15 @@ test('daily defaults and tags', () => {
   assert.ok(!p.blockCanvas && !p.noGL && !p.noGPU)
   assert.equal(p.group, '')
   assert.deepEqual(tags({ tags: '日常，测试,开发 文档' }), ['日常', '测试', '开发', '文档'])
+})
+test('tab restore defaults on, keeps opt-out and never exports session data', () => {
+  for (const mode of ['new', 'many', 'edit']) assert.equal(initialForm(db, {}, mode, '*').restoreTabs, true)
+  const p = profile({restoreTabs: false})
+  const file = exportConfig([{...p, sessionTabs: ['sensitive']}], db)
+  assert.ok(!JSON.stringify(file).includes('sensitive'))
+  assert.equal(readConfig(file, db)[0].restoreTabs, false)
+  assert.equal(initialForm(db, p, 'copy', '*').restoreTabs, false)
+  assert.throws(() => readConfig({...file, items:[{...p, restoreTabs:'false'}]}, db))
 })
 test('normalize and validate start pages', () => {
   assert.deepEqual(pages('example.org\nhttps://example.org/\nlocalhost:8080/a'), {
@@ -394,9 +502,21 @@ test('preview renders the pending seed without changing locked dimensions', () =
 })
 test('live review locates blocking conflicts and separates advisory notices', () => {
   assert.deepEqual(review(blank(),db),[])
-  const f = {...blank(), requireProxy:true, noGPU:true, geo:'custom',latitude:'-91',urls:'file:///x'}
-  assert.deepEqual(review(f,db).filter(p=>p.block).map(p=>p.tab), [1,2,3,3])
-  assert.deepEqual(review({...blank(),blockCanvas:true},db).map(p=>p.block), [false])
+  const f = {...blank(), requireProxy:true, warp:true, noGPU:true, geo:'custom',latitude:'-91',urls:'file:///x'}
+  assert.deepEqual(review(f,db).filter(p=>p.block).map(p=>p.tab), [1,2,1,3])
+  assert.deepEqual(review({...blank(),canvasFrames:false,varyCanvas:true,blockCanvas:true},db).map(p=>p.block), [false])
+})
+test('render path separates software, partial, unavailable and hardware observations', () => {
+  const gpu = 'ANGLE (NVIDIA, GeForce, D3D11)'
+  for (const name of ['Microsoft Basic Render Driver', 'ANGLE (Google, SwiftShader Device)', 'llvmpipe']) {
+    assert.equal(renderPath({ renderer: name, renderer2: name }), '软件渲染')
+    assert.equal(renderPath({ renderer: name, renderer2: gpu }), '渲染路径不同')
+  }
+  assert.equal(renderPath({ renderer: gpu, renderer2: gpu }), '硬件渲染迹象')
+  assert.equal(renderPath({ renderer: gpu }), '无法确认')
+  assert.equal(renderPath({ webgl: '不可用', webgl2: '不可用' }), 'WebGL 不可用')
+  assert.equal(renderPath({ adapter: { ready: true, fallback: false } }), '无法确认')
+  assert.equal(renderPath(null), '未检测')
 })
 test('privacy restrictions round trip without copying device records', () => {
   const p={...profile({blockMic:true, blockCamera:true, blockLan:true}),deviceName:'private',mac:'private',history:[{}]}
@@ -407,4 +527,53 @@ test('privacy restrictions round trip without copying device records', () => {
   assert.ok(copy.blockMic && copy.blockCamera && copy.blockLan)
   assert.throws(()=>readConfig({...file,format:'islet-9'},db))
   assert.throws(()=>readConfig({...file,items:[{...copy,blockLan:'true'}]},db))
+})
+
+import {preset,preferences,numberedNames,batchRows,batchPlan,conflicts,routeHistory} from '../frontend/editorLogic.mjs'
+
+test('daily preset matches new profiles and preserves legacy port settings',()=>{
+  for(const engine of ['Chrome','CMX'])for(const mode of ['new','many']){
+    const f=initialForm(db,{engine},mode,'*')
+    for(const [key,v] of Object.entries(preset(engine,db)))assert.equal(f[key],v,key)
+    assert.ok(f.portGuard&&!f.skipNetwork)
+  }
+  for(const mode of ['edit','copy'])assert.equal(initialForm(db,{name:'old'},mode,'*').portGuard,false)
+})
+test('private and developer presets exclude automatic checks, sensitive values and route data',()=>{
+  for(const key of ['private','dev']){
+    const f={...blank(),...preset('CMX',db,key),alias:'sensitive',link:'secret',localName:'private'}
+    const profile=prepare(f,'new',db)[1].profile
+    assert.ok(profile.skipNetwork&&!profile.ipLang&&!profile.ipZone)
+    assert.equal(!!profile.portGuard,key==='private')
+    const file=exportConfig([profile],db)
+    assert.equal(file.format,'islet-13')
+    assert.ok(readConfig(file,db)[0].skipNetwork)
+    assert.throws(()=>readConfig({...file,format:'islet-12'},db))
+    const clean=preferences({...f,geo:'custom',rtcPolicy:'udp'},db)
+    for(const field of ['proxy','alias','link','urls','deviceName','localName','seed','latitude','turnIp','portAllow'])assert.ok(!(field in clean))
+    assert.equal(clean.geo,'block')
+    assert.equal(clean.rtcPolicy,'off')
+  }
+})
+test('preview applies assignments by name after reorder and never falls back on missing routes',()=>{
+  const catalog={...db,profiles:[]}
+  const form={...blank(),names:numberedNames('Work',2)}
+  const rows=batchRows(form)
+  const choices={[rows[0].key]:'node'}
+  const reversed={...form,names:'Work-002\nWork-001'}
+  const result=batchPlan(reversed,catalog,choices)
+  assert.equal(result.items[0].network,'system')
+  assert.ok(result.items[1].proxy==='node'&&result.items[1].requireProxy)
+  assert.throws(()=>batchPlan(form,{...catalog,nodes:[]},choices))
+  assert.throws(()=>batchPlan({...form,names:'A\nA'},catalog,choices))
+  assert.throws(()=>numberedNames('test',201))
+  assert.throws(()=>batchPlan({...form,requireProxy:true},catalog,choices))
+})
+test('history hints distinguish reused nodes and matched IPs',()=>{
+  const projects={profiles:[{id:'a',proxy:'n',name:'A'},{id:'b',proxy:'m',name:'B'}],
+    exits:{a:{v4:'1.1.1.1'},b:{v4:'1.1.1.1'}}}
+  assert.deepEqual(conflicts(projects,{ip:'1.1.1.1'},'b'),['A'])
+  const rows=batchRows({names:'A\nB'})
+  assert.equal(routeHistory(projects,rows,{},'n')('n'),'共用节点')
+  assert.equal(routeHistory(projects,rows,{[rows[1].key]:'m'},'n')('n'),'历史出口重复')
 })

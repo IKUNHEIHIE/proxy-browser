@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { engineAdvice } from './model.mjs'
+import { engineAdvice, rtcModes } from './model.mjs'
 import {
   Button,
   Dialog,
@@ -31,7 +31,7 @@ import {
   Delete20Regular,
 } from '@fluentui/react-icons'
 
-export function Panels({ panel, db, busy, error, show, act, probes, importFile, run, rpc }) {
+export function Panels({ panel, db, busy, error, show, act, probes, importFile, run, rpc, setDB }) {
   const { kind, item: p } = panel
   const [name, setName] = useState(kind === 'rename' ? p.group : kind === 'node' ? p.name || '' : '')
   const [link, setLink] = useState(''),
@@ -102,6 +102,11 @@ export function Panels({ panel, db, busy, error, show, act, probes, importFile, 
       const route = db.nodes.find(n=>n.id===p.proxy)?.name || (p.network==='system' ? '跟随系统' : '直连')
       content = <>
         <Caption1>连接方式 · {route}</Caption1>
+        {live && <Caption1>启动时图形状态 · {db.gpuStates?.[p.id] || '无内核报告，可打开内核实测'}</Caption1>}
+        {status?.turn && <Card appearance="outline">
+          <Body1Strong>网页 TURN / UDP · 已发 {status.turn.sent} 包，已收 {status.turn.received} 包</Body1Strong>
+          <Caption1>仅统计本次运行的中继桥接，包含协商报文。收发记录不能证明通话已建立。</Caption1>
+        </Card>}
         {status?.warning && <MessageBar intent="warning"><MessageBarBody>{status.warning}</MessageBarBody></MessageBar>}
         <div className="between">
           <Body1Strong>{live ? '本次浏览器检测' : '环境已关闭'}</Body1Strong>
@@ -121,8 +126,12 @@ export function Panels({ panel, db, busy, error, show, act, probes, importFile, 
           <Divider>DNS 与 WebRTC</Divider>
           <Body1Strong>DNS · {({consistent:'本轮未观察到分流',split:'存在分流迹象',pending:'检测中',unknown:'无法判断'})[r.dns] || (options.dns?'未完成':'未开启')}</Body1Strong>
           {r.dns && <Caption1>有效查询 {r.lookups} / {r.requested} · {r.resolvers.join('、') || '没有解析器记录'}{r.dnsOverlap?' · 与系统 DNS 重合，请核对。':''}{r.clientSubnet?' · 解析器发送了与客户端匹配的网段。':''}</Caption1>}
-          <Body1Strong>WebRTC · {r.rtcMismatch?'发现其他地址':r.candidates.length?'已观察到出口地址':r.rtc==='mdns'?'仅发现 mDNS 名称':r.rtc==='complete'?'未观察到明文地址':r.rtc||options.rtc?'无法判断':'未开启'}</Body1Strong>
-          {r.rtc && <Caption1>{r.candidates.join('、') || '未采集到明文候选地址'}{r.rtc==='unknown'?' · 采集未完成':''}</Caption1>}
+          <Body1Strong>WebRTC · {rtcModes[r.rtcMode]} · {r.rtc==='off'?'按策略跳过':r.rtc==='relay'?'需网站提供中继，已跳过 STUN':r.rtcMismatch?'发现其他地址':r.candidates.length?'已观察到出口地址':r.rtc==='mdns'?'仅发现 mDNS 名称':r.rtc==='complete'?'未观察到明文地址':r.rtc||options.rtc?'无法判断':'未开启'}</Body1Strong>
+          {r.rtc && !['relay','off'].includes(r.rtc) && <Caption1>{r.candidates.join('、') || '未采集到明文候选地址'}{r.rtc==='unknown'?' · 采集未完成':''}</Caption1>}
+          {r.udp && <>
+            <Body1Strong>节点 UDP · {({pending:'探测中',unsupported:'HTTP 节点不支持',observed:'已收到回复，缺少同族网页出口',same:'与网页出口相同',different:'与网页出口不同',unknown:'未验证'})[r.udp]} {r.udpIp}</Body1Strong>
+            <Caption1>单独通过 Xray 向 Google STUN 发包，不能据此判断网页通话的传输路径。</Caption1>
+          </>}
           <Caption1>共享解析器、双栈和多出口均可能造成差异。提示仅用于核对，本次检测不能证明所有流量都经过代理。</Caption1>
         </>}
         <Divider>上次成功记录</Divider>
@@ -199,7 +208,7 @@ export function Panels({ panel, db, busy, error, show, act, probes, importFile, 
         {!p.history?.length && <Text>暂无记录。下次修改设备或权限后开始记录。</Text>}
         {p.history?.map((r,i) => <Card key={i} appearance="outline">
           <Body1Strong>{r.time}{r.seed ? ' · #' + r.seed : ''}</Body1Strong>
-          {r.cpu && <Text>{[r.cpu+' 线程',r.screen,r.ram && r.ram+' GiB'].filter(Boolean).join(' · ')}</Text>}
+          {r.cpu && <Text>{[r.cpu==='本机'?'本机 CPU':r.cpu+' 线程',r.screen,r.ram && (r.ram==='本机'?'本机内存':r.ram+' GiB')].filter(Boolean).join(' · ')}</Text>}
           {r.deviceName && <Text>{r.deviceName} · {r.mac}</Text>}
           <Text>{[r.graphics,r.color,r.lang && '语言 '+r.lang,r.zone && '时区 '+r.zone,r.location && '位置 '+({ip:'基于 IP',block:'禁止',custom:'自定义'}[r.location] || r.location)].filter(Boolean).join(' · ')}</Text>
           {r.privacy && <Caption1>{r.privacy}</Caption1>}
@@ -251,7 +260,7 @@ export function Panels({ panel, db, busy, error, show, act, probes, importFile, 
       content = <Text>通过工作台网络从 GitHub 下载 {db.fpKey}，校验安装包和核心文件后再替换。请先关闭 Chromix。现有内核目录会在本机改名保留，环境资料和版本绑定保持不变。</Text>
       break
     case 'about':
-      title = 'Proxy Browser · 本地版 0.17'
+      title = 'Proxy Browser · 本地版 0.21'
       content = (
         <>
           <Caption1>关闭工作台后，Proxy Browser 会留在系统托盘。单击图标重新打开，右键可退出程序。</Caption1>
@@ -303,6 +312,11 @@ export function Panels({ panel, db, busy, error, show, act, probes, importFile, 
               : '默认仅比较本机版本。点击查询将通过工作台网络访问 Google 官方版本清单。'}
             主版本对比无法确认具体安全补丁。
           </Caption1>
+          {reference && !db.choices.some(c=>c.key==='CFT '+reference) &&
+            <Button type="button" disabled={busy} onClick={()=>run(async()=>{
+              const response=await rpc('install',{id:reference})
+              setDB(d=>({...d,choices:response.choices}))
+            })}>下载安装 Chrome for Testing {reference} · 约 210 MB</Button>}
           {db.choices.map((c) => (
             <div className="between" key={c.key}>
               <div>
@@ -520,6 +534,8 @@ export function Panels({ panel, db, busy, error, show, act, probes, importFile, 
               将新增 {p.length} 个环境。请核对启动页，仅导入可信配置。指纹环境会生成新指纹。
               {p.some((x) => x.geoAllow) && ' 其中包含始终允许网站读取指定位置的环境。'}
               {p.some((x) => x.geo === 'ip') && ' 启动时将向 ipwho.is 查询近似位置。'}
+              {p.some(x=>x.launchOptions) && ' 配置包含启动参数，可能停用浏览器扩展或通知。'}
+              {p.some(x=>x.probeUdp) && ' 部分环境开启了额外的 Google STUN 节点探测。'}
             </MessageBarBody>
           </MessageBar>
           {p.map((x, i) => (
@@ -530,6 +546,10 @@ export function Panels({ panel, db, busy, error, show, act, probes, importFile, 
                   (x.network === 'system' ? '跟随系统' : '直连')}
               </Text>
               <Caption1>{x.urls || '本地检测页'}</Caption1>
+              {x.launchOptions && <Caption1>启动参数 · {x.launchOptions.split('\n').join('，')}</Caption1>}
+              {x.verifyRoute && <Caption1>开启自动检测时，启动前会通过代理访问连通性检测服务。</Caption1>}
+              {x.skipNetwork && <Caption1>此配置会暂停启动网络检测。</Caption1>}
+              {x.portGuard && <Caption1>本地端口保护 · {x.portAllow?'例外 '+x.portAllow:'无例外'}</Caption1>}
             </Card>
           ))}
         </>
@@ -542,6 +562,8 @@ export function Panels({ panel, db, busy, error, show, act, probes, importFile, 
         '将导出 ' +
         p.items.length +
         ' 个环境的名称、备注、网址、代理引用及浏览器设置。请检查敏感信息。文件不含代理凭据、Cookie、指纹种子或浏览历史。' +
+        ' 本地设备名称和 MAC 不导出。' +
+        (p.items.some(x=>x.launchOptions||x.portAllow) ? ' 文件包含设置的启动参数或端口例外。' : '') +
         (p.items.some((x) => x.geo === 'custom') ? ' 文件包含自定义位置的经纬度和精度。' : '')
       onSave = () => {
         const a = document.createElement('a')

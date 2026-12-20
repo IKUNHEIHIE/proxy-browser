@@ -24,6 +24,7 @@ class ExitRecord {
     }
 }
 class NetworkStatus {
+    public object turn;
     public NetworkReading sample;
     public ExitRecord previous;
     public string changed="",warning="";
@@ -73,6 +74,7 @@ partial class Workspace {
             if(old.Count>0)issues.Add("与历史出口相同 · "+String.Join("、",old.Take(4)));
             if(x!=null){
                 if(x.rtcMismatch)issues.Add("WebRTC 暴露其他地址");
+                if(x.udp=="different")issues.Add("节点 UDP 与网页出口不同");
                 if(x.localV6&&data.profiles.Any(p=>p.id==pair.Key&&!String.IsNullOrEmpty(p.proxy)))issues.Add("IPv6 与本机地址相同");
                 if(x.clientSubnet)issues.Add("DNS 查询携带客户端网段");
                 if(x.dns=="split"||x.dnsOverlap)issues.Add("请核对 DNS 解析路径");
@@ -131,10 +133,36 @@ partial class Workspace {
                 if(alert!=null&&WarnChange!=null)try{WarnChange(alert);}catch{}
             };
             try{
-                var sample=b.location.Measure(options.dns,options.rtc,early=>finish(early,false));
+                bool udp=options.rtc&&b.probeUdp;
+                Action<NetworkReading> annotate=reading=>{
+                    reading.rtcMode=b.rtcMode;
+                    if(b.rtcMode=="off")reading.rtc="off";
+                    else if(options.rtc&&(b.rtcMode=="relay"||b.rtcMode=="udp"))reading.rtc="relay";
+                    if(udp)reading.udp="pending";
+                };
+                var sample=b.location.Measure(options.dns,options.rtc&&(b.rtcMode=="native"||b.rtcMode=="tcp"),
+                    early=>{annotate(early);finish(early,false);});
+                annotate(sample);
+                if(udp){
+                    if(!savedEarly)finish(sample,false);
+                    UdpProbe.Measure(b.core.ProbeChannel,sample,()=>{
+                        lock(this){
+                            Browser current;
+                            return running.TryGetValue(id,out current)&&current==b&&b.Alive&&!b.Broken&&
+                                data.networkOptions.enabled&&data.networkOptions.rtc;
+                        }
+                    });
+                }
                 finish(sample,true);
             }catch{lock(this){state.pending=false;state.warning="检测未完成，保留上次有效记录。";}}
         });
+    }
+    void UpdateTurnCounters(){
+        foreach(var entry in running){
+            NetworkStatus status;
+            if(entry.Value.rtcMode=="udp"&&reports.TryGetValue(entry.Key,out status))
+                status.turn=entry.Value.core.TurnCounters();
+        }
     }
     string CheckNetwork(Request q){
         Browser b;

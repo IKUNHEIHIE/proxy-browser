@@ -21,6 +21,7 @@ static class Fingerprint {
         while(p.seed==0||d.profiles.Any(x=>x.seed==p.seed));
     }
     public static int Count(Profile p){
+        if(p.cpu=="native")return Environment.ProcessorCount;
         return p.cpu==""?Threads[p.seed%Threads.Length]:Threads.First(n=>n.ToString()==p.cpu);
     }
     public static string Screen(Profile p){
@@ -35,13 +36,13 @@ static class Fingerprint {
     public static string Inspection(Profile p){
         if(!Engines.IsFingerprint(p.engine))return "";
         Check(p);
-        var spec="&cpu="+Count(p)+"&tz="+Uri.EscapeDataString(p.timezone);
+        var spec="&cpu="+(p.cpu=="native"?"native":Count(p).ToString())+"&tz="+Uri.EscapeDataString(p.timezone);
         if(p.engine==Engines.FpKey)spec+="&screen="+Screen(p)+"&ram="+Memory(p);
         return spec;
     }
     public static void Check(Profile p){
         if(p.engine==Engines.FpKey){
-            if((p.screen!=""&&!Screens.Contains(p.screen))||(p.ram!=""&&!MemorySizes.Contains(p.ram)))
+            if((p.screen!=""&&!Screens.Contains(p.screen))||(p.ram!=""&&p.ram!="native"&&!MemorySizes.Contains(p.ram)))
                 throw new Exception("请选择有效的屏幕分辨率和设备内存。");
         }else if(p.screen!=""||p.ram!="")throw new Exception("指定屏幕和设备内存需要 Chromix 内核。");
         if(!Engines.IsFingerprint(p.engine)){
@@ -50,17 +51,18 @@ static class Fingerprint {
             return;
         }
         if(p.seed<=0)throw new Exception("环境缺少有效指纹，请重新生成。");
-        if((p.cpu!=""&&!Threads.Any(n=>n.ToString()==p.cpu))||!Zones.Contains(p.timezone))
+        if((p.cpu!=""&&!(p.engine==Engines.FpKey&&p.cpu=="native")&&!Threads.Any(n=>n.ToString()==p.cpu))||!Zones.Contains(p.timezone))
             throw new Exception("请选择有效的处理器数量和时区。");
     }
     public static string Arguments(Profile p){
         Check(p);
         if(!Engines.IsFingerprint(p.engine))return "";
-        var args=" --fingerprint="+p.seed+" --fingerprint-platform=windows --fingerprint-hardware-concurrency="+Count(p);
+        // Chromix 157 uses seeded defaults if omitted. Zero selects the native getter.
+        var args=" --fingerprint="+p.seed+" --fingerprint-platform=windows --fingerprint-hardware-concurrency="+(p.cpu=="native"?0:Count(p));
         if(p.engine==Engines.FpKey){
             var dims=Screen(p).Split('x');
             args+=" --fingerprint-screen-width="+dims[0]+" --fingerprint-screen-height="+dims[1]+
-                " --fingerprint-device-memory="+Memory(p)+" --fingerprint-taskbar-height="+TaskbarHeight;
+                " --fingerprint-device-memory="+(p.ram=="native"?"0":Memory(p))+" --fingerprint-taskbar-height="+TaskbarHeight;
             if(p.timezone!="")args+=" --fingerprint-timezone="+p.timezone;
             if(p.lang!="")args+=" --fingerprint-locale="+p.lang;
             if(!p.nativeAudio)args+=" --fingerprint-audio-render=isolated";

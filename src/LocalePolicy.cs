@@ -19,7 +19,7 @@ static class LocalePolicy {
         .Distinct().OrderBy(x=>x,StringComparer.Ordinal).ToArray();
 
     // Only direct and Windows-managed profiles take this path. No redirects or cookies.
-    static string WebLookup(bool system,string endpoint){
+    internal static string WebLookup(bool system,string endpoint){
         ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
         var request=(HttpWebRequest)WebRequest.Create(endpoint);
         request.Proxy=system?WebRequest.GetSystemWebProxy():null;
@@ -27,7 +27,7 @@ static class LocalePolicy {
         request.KeepAlive=false;
         request.Timeout=5000;
         request.ReadWriteTimeout=3500;
-        request.UserAgent="ProxyBrowser/0.17 (Windows x64)";
+        request.UserAgent="ProxyBrowser/0.21 (Windows x64)";
         using(var deadline=new Timer(_=>request.Abort(),null,6000,Timeout.Infinite))
         using(var response=(HttpWebResponse)request.GetResponse()){
             if(response.StatusCode!=HttpStatusCode.OK||response.ContentLength>8192)throw new IOException();
@@ -40,11 +40,11 @@ static class LocalePolicy {
         }
     }
     // Reuse the already running Xray instance, including SOCKS-side DNS. No direct fallback.
-    internal static string ProxyLookup(int port,bool coordinates=false,Core core=null){
+    internal static string ProxyLookup(int port,bool coordinates=false,Core core=null,ExitEndpoint probe=ExitEndpoint.None){
         if(port<1||port>65535)throw new IOException();
         var args="--disable --silent --proto =https --connect-timeout 3 --max-time 5 --max-filesize 8192 "+
             "--noproxy \"\" --proxy socks5h://127.0.0.1:"+port+
-            " --write-out \"\\n%{http_code}|%{remote_ip}|%{remote_port}\" \""+Url(coordinates)+"\"";
+            " --write-out \"\\n%{http_code}|%{remote_ip}|%{remote_port}\" \""+(probe==ExitEndpoint.None?Url(coordinates):RoutePreview.Url(probe))+"\"";
         var info=new ProcessStartInfo(Path.Combine(Environment.SystemDirectory,"curl.exe"),args){
             UseShellExecute=false,CreateNoWindow=true,RedirectStandardOutput=true,RedirectStandardError=true};
         foreach(var key in new[]{"NO_PROXY","ALL_PROXY","HTTPS_PROXY","HTTP_PROXY","SSLKEYLOGFILE"})

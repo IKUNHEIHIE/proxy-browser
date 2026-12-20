@@ -134,7 +134,7 @@ partial class Workspace {
                     var locale=running[id].locale;
                     if(locale!=null&&locale.warning!="")notices[id]=locale.warning;
                     reports.Remove(id);
-                    if(saved.networkOptions.enabled&&data.networkOptions.enabled){
+                    if(!f.skipNetwork&&saved.networkOptions.enabled&&data.networkOptions.enabled){
                         try{StartNetwork(id,running[id],true);}catch{notices[id]="网络检测不可用。";}
                     }
                     Compare(running.Keys);

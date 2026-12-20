@@ -122,8 +122,10 @@ partial class Route {
         outbound["streamSettings"]=stream;
         kind=(cipher==null?proto.ToUpperInvariant():"VMess")+" · "+(mode=="none"?"AEAD":mode.ToUpperInvariant())+" / "+(net=="raw"?"TCP":net.ToUpperInvariant());
     }
-    public string Config(int port,string pass){
-        var obj=new {log=new{loglevel="none"},inbounds=new[]{new{listen="127.0.0.1",port,protocol="socks",settings=new{auth="password",accounts=new[]{new{user="islet",pass}},udp=false}}},outbounds=new[]{outbound}};
+    public string Config(int port,string pass,UdpLink link=null){
+        var inbounds=new List<object>{new{listen="127.0.0.1",port,protocol="socks",settings=new{auth="password",accounts=new[]{new{user="islet",pass}},udp=false}}};
+        if(link!=null)inbounds.Add(link.Inbound());
+        var obj=new {log=new{loglevel="none"},inbounds,outbounds=new[]{outbound}};
         return new JavaScriptSerializer().Serialize(obj);
     }
 }
@@ -134,6 +136,9 @@ class Core : IDisposable {
     public int port;
     Process p;
     LocalGate gate;
+    UdpLink udp;
+    internal object TurnCounters(){return udp==null||udp.turn==""?null:udp.Counters();}
+    internal TcpClient ProbeChannel(){return udp==null?null:udp.Open(p,true);}
     public void Bind(Process proc){gate.Bind(proc);}
     public bool Alive {get{return p!=null&&!p.HasExited;}}
     static Process Start(string args,string json){
@@ -164,12 +169,15 @@ class Core : IDisposable {
             if(!proc.WaitForExit(6000)||proc.ExitCode!=0) throw new Exception("Xray 配置校验未通过，请检查节点参数及内核版本。");
         }finally{Stop(proc);}
     }
-    public Core(Route r){
+    public Core(Route r,bool probe=false,string turn=""){
+        bool supported=(string)r.outbound["protocol"]!="http";
+        if(!String.IsNullOrEmpty(turn)&&!supported)throw new Exception("HTTP 节点不支持 TURN / UDP，请更换节点。");
         for(int i=0;i<3;i++){
             var listener=new TcpListener(IPAddress.Loopback,0);
             listener.Start();port=((IPEndPoint)listener.LocalEndpoint).Port;listener.Stop();
             var password=Guid.NewGuid().ToString("N");
-            p=Start("run -config stdin:",r.Config(port,password));
+            udp=supported&&(probe||!String.IsNullOrEmpty(turn))?new UdpLink(port,turn):null;
+            p=Start("run -config stdin:",r.Config(port,password,udp));
             try{
                 for(int n=0;n<60&&!p.HasExited;n++){
                     Thread.Sleep(50);
@@ -186,7 +194,7 @@ class Core : IDisposable {
                                 var credentials=LocalGate.Credentials(password);
                                 stream.Write(credentials,0,credentials.Length);
                                 if(stream.ReadByte()!=1||stream.ReadByte()!=0)continue;
-                                gate=new LocalGate(p,port,password);port=gate.port;return;
+                                gate=new LocalGate(p,port,password,udp);port=gate.port;return;
                             }
                         }
                     }catch(SocketException){}catch(IOException){}

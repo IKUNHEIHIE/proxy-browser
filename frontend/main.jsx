@@ -164,11 +164,11 @@ function Workspace() {
     }))
     select([])
   }
-  function act(op, data = {}, after) {
+  function act(op, data = {}, after, follow) {
     return run(async () => {
-      if (op === 'open' || op === 'extensions') {
+      if (op === 'open' || op === 'extensions' || follow === 'open') {
         const ids = data.ids || [data.id]
-        const hardware = db.profiles.filter(
+        const hardware = follow === 'open' ? (data.profile?.gpuModel ? [data.profile] : []) : db.profiles.filter(
           (p) => ids.includes(p.id) && p.gpuModel && !db.live.includes(p.id),
         )
         if (hardware.length) {
@@ -200,7 +200,22 @@ function Workspace() {
       if (['node', 'removeNode'].includes(op)) setProbes((prev) => ({ ...prev, [data.id]: undefined }))
       setPanel(null)
       if (after) filter(after, true)
-      await refresh()
+      if (follow === 'open' || follow === 'inspect') {
+        try {
+          if (!result.savedId) throw Error('未取得新环境编号。')
+          const queued = await rpc(follow, {id:result.savedId})
+          result.msg = '环境已创建 · ' + (queued.msg || '已提交启动任务')
+        } catch(e) {
+          result.msg = ''
+          notify('已保存环境，未能启动。' + e.message, 'warning')
+        }
+      }
+      try { await refresh() } catch(e) {
+        notify('操作已保存，请刷新列表。' + e.message, 'warning')
+        return
+      }
+      if (follow === 'again') setPanel({kind:'new',item:{},nonce:result.savedId})
+      if(op==='add' && data.items) result.msg='已创建 '+data.items.length+' 个环境'
       if (result.msg)
         notify(result.msg, ['open', 'close', 'inspect', 'extensions'].includes(op) ? 'info' : 'success')
       if (result.warnings?.length) notify(result.warnings.join('。'), 'warning')
@@ -444,7 +459,7 @@ function Workspace() {
             icon={<Settings20Regular />}
             onClick={() => show('about')}
           >
-            版本与数据{db.recovery && <Badge color="warning">恢复提示</Badge>}<Caption1>v0.17</Caption1>
+            版本与数据{db.recovery && <Badge color="warning">恢复提示</Badge>}<Caption1>v0.21</Caption1>
           </Button>
         </div>
       </aside>
@@ -698,7 +713,7 @@ function Workspace() {
         }} />
       ) : panel &&
         (['edit', 'copy', 'new', 'many'].includes(panel.kind) ? (
-          <Editor {...context} key={panel.kind} />
+          <Editor {...context} key={panel.nonce || panel.kind} />
         ) : (
           <Panels key={panel.kind} {...context} />
         ))}

@@ -49,6 +49,20 @@ export function adapterProblem(info, model) {
   return ''
 }
 
+// A renderer string is a browser observation. WebGPU can use a different device.
+export function renderPath(result) {
+  if (!result) return '未检测'
+  const names = [result.renderer, result.renderer2].filter(Boolean)
+  if (!names.length)
+    return result.webgl === '不可用' && result.webgl2 === '不可用' ? 'WebGL 不可用' : '无法确认'
+  const software = names.filter((name) =>
+    /Microsoft Basic Render (Driver|Adapter)|\bWARP\b|SwiftShader|llvmpipe|softpipe|software rasterizer/i.test(name))
+  if (software.length) return software.length === names.length ? '软件渲染' : '渲染路径不同'
+  if (names.length < 2 || names[0] !== names[1]) return '无法确认'
+  if (/NVIDIA|Radeon|Intel|GeForce|Adreno|Apple GPU|Mali-/i.test(names[0])) return '硬件渲染迹象'
+  return '无法确认'
+}
+
 export function graphicsStatus(result, model) {
   if (!result) return '未检测'
   const info = result.adapter
@@ -72,7 +86,7 @@ export function graphicsStatus(result, model) {
 }
 
 // Separate observed capabilities from checks against explicitly configured values.
-export function compatibility(main, worker, bounds, warp) {
+export function compatibility(main, worker, bounds, warp, webgpuOff=false) {
   const issues = []
   const differences = []
   if (!worker) issues.push('Worker 未完成检测，无法核对两端读数。')
@@ -113,12 +127,17 @@ export function compatibility(main, worker, bounds, warp) {
   if (main.renderer && main.renderer2 && main.renderer !== main.renderer2)
     issues.push('WebGL 两个版本的渲染器不同。')
   const gpu = main.adapter
+  if (webgpuOff) {
+    if (![main,worker].every(x=>['无 WebGPU 接口','无适配器'].includes(x?.adapter?.state)))
+      issues.push('未能确认页面和 Worker 都无法获得 WebGPU 适配器。')
+    return issues
+  }
   if (gpu?.state !== '可用')
     issues.push(
       'WebGPU ' +
         (gpu?.state || '未完成检测') +
         '。' +
-        (warp ? '当前使用 WARP 软件渲染。' : '') +
+        (warp ? '已配置 WARP 软件渲染。' : '') +
         '无法确认图形设备一致性。',
     )
   else if (!gpu.ready) issues.push('WebGPU 找到了适配器，但无法创建设备。')

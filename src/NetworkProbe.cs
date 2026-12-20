@@ -9,6 +9,24 @@ using System.Web.Script.Serialization;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
 sealed partial class LocationSession {
+    internal volatile string gpuState="等待内核报告";
+    internal void InspectGraphics(){
+        try{
+            var gpu=(Map)Ask("SystemInfo.getInfo",new{},null,5000)["gpu"];
+            var features=(Map)gpu["featureStatus"];
+            Func<string,string> read=key=>{
+                object value;
+                if(!features.TryGetValue(key,out value)||!(value is string))return "未报告";
+                string status=(string)value;
+                if(status.Contains("software"))return "软件渲染";
+                if(status.StartsWith("enabled"))return "已启用";
+                if(status.StartsWith("disabled"))return "已禁用";
+                if(status.StartsWith("unavailable"))return "不可用";
+                return "未确认";
+            };
+            gpuState="GPU 光栅化"+read("rasterization")+" · WebGL "+read("webgl")+" · WebGPU "+read("webgpu");
+        }catch{gpuState="内核未返回图形状态";}
+    }
     readonly object writeLock=new object();
     readonly Dictionary<int,TaskCompletionSource<Map>> replies=new Dictionary<int,TaskCompletionSource<Map>>();
     bool ReceiveNetwork(int id,Map msg){

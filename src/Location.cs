@@ -54,13 +54,18 @@ sealed partial class LocationSession : IDisposable {
     readonly ManualResetEventSlim ready=new ManualResetEventSlim();
     readonly Dictionary<int,Action<bool>> pending=new Dictionary<int,Action<bool>>();
     readonly HashSet<string> active=new HashSet<string>();
+    readonly HashSet<string> frames=new HashSet<string>();
+    string pagePolicy;
+    object portRules;
     int sequence;
     volatile bool closing;
     string startupError;
     object position;
     string startupSize;
-    public Process Start(ProcessStartInfo info,Profile p,string[] pages,Core core=null){
+    public Process Start(ProcessStartInfo info,Profile p,string[] pages,Core core=null,int selected=0){
         LocationPolicy.Check(p);
+        pagePolicy=PrivacyPolicy.Script(p);
+        portRules=EnvironmentPolicy.Rules(p);
         startupSize=Browser.StartupSize(p);
         if(p.geo!=""&&p.geo!="custom"&&p.geo!="block")throw new Exception("位置参数尚未就绪。");
         position=p.geo=="custom"?LocationPolicy.Coordinates(p):p.geo=="block"?new object():null;
@@ -70,7 +75,7 @@ sealed partial class LocationSession : IDisposable {
         if(core!=null)core.Bind(process);
         try{
             send.DisposeLocalCopyOfClientHandle();receive.DisposeLocalCopyOfClientHandle();
-            new Thread(()=>Run(p,pages)){IsBackground=true}.Start();
+            new Thread(()=>Run(p,pages,selected)){IsBackground=true}.Start();
             if(!ready.Wait(15000))throw new Exception("位置设置超时，该环境未能启动。");
             if(startupError!=null)throw new Exception(startupError);
             return process;
@@ -92,10 +97,10 @@ sealed partial class LocationSession : IDisposable {
             send.Write(bytes,0,bytes.Length);
         }
     }
-    void Open(string[] pages){
+    void Open(string[] pages,int selected){
         int count=0;
         foreach(string page in pages){
-            var options=new Map{{"url",page},{"background",count!=0}};
+            var options=new Map{{"url",page},{"background",count!=0&&count!=selected}};
             if(count++==0&&!String.IsNullOrEmpty(startupSize)){
                 var size=startupSize.Split(',');
                 options.Add("newWindow",true);
@@ -109,16 +114,61 @@ sealed partial class LocationSession : IDisposable {
     }
     void Attach(Map parameters){
         string session=(string)parameters["sessionId"];
-        active.Add(session);
+        string kind=(string)((Map)parameters["targetInfo"])["type"];
+        bool frame=kind!="page",worker=kind.EndsWith("worker",StringComparison.Ordinal);
+        (frame?frames:active).Add(session);
+        Func<bool> attached=()=>(frame?frames:active).Contains(session);
         Action<bool> resume=ok=>{
-            if(!active.Contains(session))return;
+            if(!attached())return;
             if(!ok)throw new Exception("内核未接受位置设置。");
             Send("Runtime.runIfWaitingForDebugger",new object(),session,resumed=>{
-                if(active.Contains(session)&&resumed)ready.Set();
+                if(!frame&&attached()&&resumed)ready.Set();
             });
         };
-        if(position==null)resume(true);
-        else Send("Emulation.setGeolocationOverride",position,session,resume);
+        Action apply=()=>{
+            if(position==null||frame)resume(true);
+            else Send("Emulation.setGeolocationOverride",position,session,resume);
+        };
+        Action children=()=>{
+            if(!attached())return;
+            if(worker&&kind!="worker"){apply();return;}
+            var filter=new List<object>();
+            if(!worker)filter.Add(new{type="iframe"});
+            if(portRules!=null)filter.Add(new{type="worker"});
+            filter.Add(new{exclude=true});
+            Send("Target.setAutoAttach",new{autoAttach=true,waitForDebuggerOnStart=true,flatten=true,
+                filter},session,enabled=>{
+                    if(!attached())return;
+                    if(!enabled)throw new Exception("内核无法设置子页面隐私策略。");
+                    apply();
+                });
+        };
+        // Cross-process frames are separate targets. Install the same policy before resuming each.
+        Action page=()=>{
+            if(pagePolicy==""||worker){children();return;}
+            Send("Page.enable",new{},session,pageEnabled=>{
+                if(!attached())return;
+                if(!pageEnabled)throw new Exception("内核无法启用网页隐私策略。");
+                Send("Page.addScriptToEvaluateOnNewDocument",new{source=pagePolicy,runImmediately=true},session,ok=>{
+                    if(!attached())return;
+                    if(!ok)throw new Exception("内核无法加载网页隐私策略。");
+                    children();
+                });
+            });
+        };
+        if(portRules==null){
+            if(pagePolicy=="")apply();else page();
+            return;
+        }
+        Send("Network.enable",new{maxTotalBufferSize=1,maxResourceBufferSize=1,maxPostDataSize=1},session,enabled=>{
+            if(!attached())return;
+            if(!enabled)throw new Exception("无法启用本地端口保护。");
+            Send("Network.setBlockedURLs",portRules,session,ok=>{
+                if(!attached())return;
+                if(!ok)throw new Exception("内核无法应用本地端口规则，已取消启动。");
+                page();
+            });
+        });
     }
     void Dispatch(Map msg){
         object key;
@@ -129,6 +179,7 @@ sealed partial class LocationSession : IDisposable {
             if(pending.TryGetValue(id,out done)){pending.Remove(id);done(!msg.ContainsKey("error"));}
         }else if(msg.TryGetValue("method",out key)){
             if((string)key=="Target.attachedToTarget")Attach((Map)msg["params"]);
+            if((string)key=="Target.detachedFromTarget")frames.Remove((string)((Map)msg["params"])["sessionId"]);
             if((string)key=="Target.detachedFromTarget"&&active.Remove((string)((Map)msg["params"])["sessionId"])&&
                 active.Count==0&&ready.IsSet){
                 // --no-startup-window can keep the browser alive after its last tab is closed.
@@ -138,14 +189,17 @@ sealed partial class LocationSession : IDisposable {
             }
         }
     }
-    void Run(Profile p,string[] pages){
+    void Run(Profile p,string[] pages,int selected){
         try{
             Action<bool> attach=ok=>{
                 if(!ok)throw new Exception("内核未接受网站位置权限设置。");
+                var filter=new List<object>{new{type="page"}};
+                if(portRules!=null){filter.Add(new{type="shared_worker"});filter.Add(new{type="service_worker"});}
+                filter.Add(new{exclude=true});
                 Send("Target.setAutoAttach",new{autoAttach=true,waitForDebuggerOnStart=true,flatten=true,
-                    filter=new object[]{new{type="page"},new{exclude=true}}},null,enabled=>{
+                    filter},null,enabled=>{
                         if(!enabled)throw new Exception("内核无法为新标签页设置位置。");
-                        Open(pages);
+                        Open(pages,selected);
                     });
             };
             var permissions=new Queue<string>();
@@ -165,6 +219,7 @@ sealed partial class LocationSession : IDisposable {
             };
             next();
             var buffer=new byte[16384];
+            bool ignore=false;
             using(var frame=new MemoryStream()){
                 while(!closing){
                     int n=receive.Read(buffer,0,buffer.Length);
@@ -172,16 +227,22 @@ sealed partial class LocationSession : IDisposable {
                     int start=0;
                     for(int i=0;i<n;i++){
                         if(buffer[i]!=0)continue;
-                        frame.Write(buffer,start,i-start);
-                        Dispatch(json.Deserialize<Map>(Encoding.UTF8.GetString(frame.GetBuffer(),0,(int)frame.Length)));
-                        frame.SetLength(0);start=i+1;
+                        if(!ignore){
+                            frame.Write(buffer,start,i-start);
+                            if(!NetworkEvent(frame))Dispatch(json.Deserialize<Map>(Encoding.UTF8.GetString(frame.GetBuffer(),0,(int)frame.Length)));
+                        }
+                        ignore=false;frame.SetLength(0);start=i+1;
                     }
-                    frame.Write(buffer,start,n-start);
+                    if(!ignore)frame.Write(buffer,start,n-start);
+                    if(NetworkEvent(frame)){ignore=true;frame.SetLength(0);}
                     if(frame.Length>2097152)throw new IOException();
                 }
             }
         }catch(Exception ex){
-            if(!closing)startupError=ex.GetType()==typeof(Exception)?ex.Message:"无法连接内核的位置控制管道。";
+            if(!closing){
+                startupError=ex.GetType()==typeof(Exception)?ex.Message:"无法连接内核的配置管道。";
+                if((pagePolicy!=""||portRules!=null)&&ready.IsSet)try{Send("Browser.close",new object(),null,null);}catch{}
+            }
         }finally{
             if(!ready.IsSet){
                 if(startupError==null)startupError="位置设置未完成，请检查该内核是否支持本地管道。";
@@ -189,6 +250,15 @@ sealed partial class LocationSession : IDisposable {
             }
             Dispose();
         }
+    }
+    // Request bodies, cookies and WebSocket events are unnecessary for URL blocking.
+    // Drop notifications without deserializing their payloads, including multi-frame data.
+    static readonly byte[] NetworkPrefix=Encoding.ASCII.GetBytes("{\"method\":\"Network.");
+    static bool NetworkEvent(MemoryStream frame){
+        if(frame.Length<NetworkPrefix.Length)return false;
+        var bytes=frame.GetBuffer();
+        for(int i=0;i<NetworkPrefix.Length;i++)if(bytes[i]!=NetworkPrefix[i])return false;
+        return true;
     }
     public void Dispose(){
         if(closing)return;

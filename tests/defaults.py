@@ -36,7 +36,7 @@ class Page(BaseHTTPRequestHandler):
 form="""import fs from 'node:fs'; import {initialForm,prepare,graphicsDefaults} from './frontend/model.mjs';
 const state=JSON.parse(fs.readFileSync(process.argv[1]+'/state.json','utf8'));
 const base=initialForm(state,{},'new','*')
-if(base.engine!==state.fpKey || !base.warp || base.colorProfile!=='srgb')throw Error('Chromix default')
+if(!base.portGuard || base.geo!=='ip'||base.geoAllow||base.engine!==state.fpKey || base.warp || base.varyFonts || base.noGPU || base.colorProfile!=='srgb')throw Error('Chromix default')
 const items=['Chrome','CMX-A','CMX-B','CMX-C','CMX-UI'].map(name=>{
  const f={...base,name}
  if(name==='CMX-A')Object.assign(f,{screen:'1280x720',size:'1920,1080'})
@@ -67,7 +67,7 @@ for k,v in db.items():
         assert v['lang']=='ja-JP',k
     assert v['lang'].split('-')[0]==v['locale'].split('-')[0],k
     if not k.startswith('/CMX-B'):
-        assert v['geo']=='denied',k
+        assert v['geo']==('denied' if k.endswith('-2') else 'prompt'),(k,v['geo'])
     if k.startswith('/CMX'):
         assert all(a<=b for a,b in zip(v['window'],v['available']+v['screen'])),k
         assert not any('外窗' in issue or '可视区' in issue for issue in v['issues']),k

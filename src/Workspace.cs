@@ -14,6 +14,12 @@ class Profile {
     // Profiles saved before 0.4 explicitly bypassed the system proxy.
     public string platform="",alias="",start="default",network="direct";
     public bool noGL,restrictRtc=true,trash,mute,noGPU,maximize;
+    // Empty rtcPolicy keeps the original restrictRtc setting for existing workspaces.
+    public string rtcPolicy="",turnIp="",canvasAllow="";
+    public bool canvasFrames,probeUdp;
+    public bool portGuard,noWebGPU,preferGPU;
+    public string portAllow="",launchOptions="",dnt="",localName="",localMac="";
+    public bool restoreTabs=true,skipNetwork;
     public bool blockCanvas,blockDevices,blockXR,reduceMotion,strictGL;
     // Old profiles intentionally retain the original hardware and display path.
     public bool warp;
@@ -25,8 +31,11 @@ class Profile {
     public string cpu="",timezone="",screen="",ram="";
     // Missing fields in older workspaces are deliberately false.
     public bool ipLang,ipZone;
-    public bool requireProxy;
+    public bool requireProxy,verifyRoute;
     public void CheckRoute(){
+        EnvironmentPolicy.Check(this);
+        PrivacyPolicy.Check(this);
+        if(verifyRoute&&String.IsNullOrEmpty(proxy))throw new Exception("节点预检需要绑定代理。");
         if(requireProxy && (String.IsNullOrWhiteSpace(proxy)||!restrictRtc))
             throw new Exception("仅限绑定代理的环境必须选择节点并限制非代理 UDP。");
     }
@@ -50,6 +59,8 @@ class Profile {
         if(network!="system"&&network!="direct")throw new Exception("请重新选择连接方式。");
         if(!String.IsNullOrEmpty(proxy))network="direct";
         if(!String.IsNullOrEmpty(proxy)&&!d.nodes.Any(n=>n.id==proxy))throw new Exception("绑定的代理不存在。");
+        if(rtcPolicy=="udp"&&d.nodes.Any(n=>n.id==proxy&&n.kind=="HTTP"))
+            throw new Exception("HTTP 节点不支持 TURN / UDP，请更换节点。");
         if(ipZone&&!Engines.IsFingerprint(engine))throw new Exception("当前内核仅支持系统时区。");
         if((lang!=""&&!LocalePolicy.Languages.Contains(lang))
             ||!new[]{"","1024,768","1280,720","1366,768","1440,900","1600,900","1920,1080"}.Contains(size)
@@ -67,6 +78,7 @@ class Profile {
     }
 }
 class Data {
+    public List<PreferenceTemplate> templates=new List<PreferenceTemplate>();
     public NetworkOptions networkOptions=new NetworkOptions();
     public Dictionary<string,string> exits=new Dictionary<string,string>();
     public List<Subscription> subscriptions=new List<Subscription>();
@@ -105,11 +117,13 @@ class Browser : IDisposable {
     public bool forced;
     public Core core;
     public SessionLocale locale;
+    internal string rtcMode;
+    internal bool probeUdp;
     internal LocationSession location;
     public bool Alive{get{return proc!=null&&!proc.HasExited;}}
     public bool Broken{get{return core!=null&&!core.Alive;}}
-    public static string Common(string dir){
-        return "--user-data-dir=\""+dir+"\" --no-first-run --no-default-browser-check --disable-background-mode --disable-sync --disable-background-networking --disable-features=msEdgeFirstRunExperience";
+    public static string Common(string dir,bool noWebGPU=false){
+        return "--user-data-dir=\""+dir+"\" --no-first-run --no-default-browser-check --disable-background-mode --disable-sync --disable-background-networking --disable-features=msEdgeFirstRunExperience"+(noWebGPU?",WebGPUService":"");
     }
     // Only size the startup window. The user remains free to move or resize it.
     public static string StartupSize(Profile f){
@@ -123,7 +137,8 @@ class Browser : IDisposable {
     }
     public static string Arguments(Profile f,string dir,Core core){
         f.CheckRoute();
-        var a=Common(dir)+" --new-window"+Fingerprint.Arguments(f)+GraphicsPolicy.Arguments(f);
+        var a=Common(dir,f.noWebGPU)+" --new-window"+Fingerprint.Arguments(f)+GraphicsPolicy.Arguments(f);
+        a+=EnvironmentPolicy.Arguments(f);
         if(f.lang!="")a+=" --lang="+f.lang+" --accept-lang="+f.lang;
         string startup=StartupSize(f);
         if(f.maximize)a+=" --start-maximized";
@@ -153,6 +168,9 @@ class Browser : IDisposable {
         return new Uri(Path.Combine(root,"inspect.html")).AbsoluteUri+"#expect="+
             String.Join(",",expected.Where(x=>x!=null))+"&lang="+Uri.EscapeDataString(f.lang??"")+"&zoom="+Uri.EscapeDataString(f.zoom??"")+
               Fingerprint.Inspection(f)+GraphicsPolicy.Inspection(f)+
+              "&rtc="+PrivacyPolicy.Rtc(f)+"&canvasMode="+PrivacyPolicy.Canvas(f)+
+              (f.noWebGPU?"&webgpu=off":"")+(f.preferGPU?"&preferGPU=1":"")+
+              (f.dnt==""?"":"&dnt="+f.dnt)+(f.portGuard?"&guard=1":"")+
               (f.blockCamera?"&camera=deny":"")+(f.blockMic?"&microphone=deny":"")+
               (f.blockLan?"&local-network=deny&loopback-network=deny":"");
     }
@@ -164,7 +182,14 @@ class Browser : IDisposable {
         var dir=Path.Combine(root,"profiles",f.id);
         Directory.CreateDirectory(dir);
         try{
-            if(n!=null)core=new Core(new Route(n.Link()));
+            rtcMode=PrivacyPolicy.Rtc(f);
+            if(n!=null){
+                var route=new Route(n.Link());
+                core=new Core(route,f.probeUdp,f.turnIp);
+                probeUdp=f.probeUdp;
+                if(f.verifyRoute&&monitor&&!f.skipNetwork&&!Connectivity.CheckRoute(core).ok)
+                    throw new Exception("未能通过节点访问检测服务，已取消启动。请检查节点或调整启动预检。");
+            }
             var saved=f;
             f=LocalePolicy.Resolve(saved,()=>LocalePolicy.Request(saved,core),out locale);
             if(core!=null&&!core.Alive)throw new Exception("代理已退出，已取消启动。");
@@ -173,14 +198,19 @@ class Browser : IDisposable {
             var inspect=InspectionUrl(root,f);
             if(special==null && f.start=="inspect")pages.Insert(0,inspect);
             if(pages.Count==0)pages.Add(f.start=="blank"?"about:blank":inspect);
+            var previous=f.restoreTabs&&special==null?SessionTabs.Load(dir):null;
+            if(previous!=null)pages=previous.urls;
             var info=new ProcessStartInfo(Engines.PathFor(f.engine),Arguments(f,dir,core)){UseShellExecute=false};
-            if(!monitor&&f.geo==""&&!f.blockCamera&&!f.blockMic&&!f.blockLan){
+            EnvironmentPolicy.Tracking(dir,f.dnt);
+            // Restored URLs stay off the command line. Permissions are set before navigation.
+            if(previous==null&&!monitor&&f.geo==""&&!f.blockCamera&&!f.blockMic&&!f.blockLan&&!PrivacyPolicy.NeedsPage(f)){
                 info.Arguments+=" "+String.Join(" ",pages.Select(v=>"\""+v+"\""));
                 proc=Process.Start(info);
                 if(core!=null)core.Bind(proc);
             }else{
                 location=new LocationSession();
-                proc=location.Start(info,f,pages.ToArray(),core);
+                proc=location.Start(info,f,pages.ToArray(),core,previous==null?0:previous.selected);
+                ThreadPool.QueueUserWorkItem(_=>location.InspectGraphics());
             }
             if(proc.WaitForExit(250))throw new Exception("浏览器未保持运行，请检查该环境是否已打开。");
         }catch{StopFailed(proc);Dispose();throw;}
@@ -262,6 +292,20 @@ partial class Workspace {
         if(q.op=="catalog")return parser.Serialize(new{version=Engines.Stable()});
         if(q.op=="install"){Engines.Install(q.id);return parser.Serialize(new{choices=Engines.List()});}
         if(q.op=="progress")return parser.Serialize(new{progress=Engines.Progress});
+        if(q.op=="routePreview"){
+            string link=null;
+            if(q.id=="inline"){
+                if(String.IsNullOrWhiteSpace(q.link))throw new Exception("请填写代理链接。");
+                link=q.link.Trim();
+            }else if(q.id!="system"&&q.id!="direct"){
+                Node selected;
+                lock(this)selected=data.nodes.Find(n=>n.id==q.id);
+                if(selected==null)throw new Exception("请选择有效节点。");
+                link=selected.Link();
+                if(String.IsNullOrWhiteSpace(link))throw new Exception("无法读取该节点。");
+            }
+            return parser.Serialize(RoutePreview.Measure(link,q.id=="system"));
+        }
         if(q.op=="connect"){
             Node selected;
             lock(this)selected=data.nodes.Find(n=>n.id==q.id);
@@ -284,6 +328,7 @@ partial class Workspace {
             if(q.op=="preview")return Preview(q.count);
             if(q.op=="upgrade")return Upgrade(q.id,q.key);
             if(q.op=="open"||q.op=="inspect"||q.op=="extensions")return QueueLaunch(q);
+            if(q.op=="live"||q.op=="state")UpdateTurnCounters();
             if(q.op=="backup"||q.op=="recover"||q.op=="snapshots"||q.op=="terminate"){
                 var selected=data.profiles.Find(f=>f.id==q.id&&!f.trash);
                 if(selected==null)throw new Exception("环境不存在。");
@@ -298,14 +343,15 @@ partial class Workspace {
                 ScheduleCopy(q.id,q.op=="recover"?q.key:null,false);
                 return json.Serialize(new{msg="已加入本机任务队列"});
             }
-            if(q.op=="live")return json.Serialize(new{networkNames=data.profiles.Where(f=>reports.ContainsKey(f.id)).ToDictionary(f=>f.id,f=>f.name),reports,exits,health=HealthState(),data.networkOptions,jobs,notices,recovery,upgrades=data.profiles.Where(CanUpgrade).Select(p=>p.id).ToArray(),pids=running.ToDictionary(x=>x.Key,x=>x.Value.proc.Id),last=data.profiles.Where(f=>f.last!="").ToDictionary(f=>f.id,f=>f.last),live=running.Keys.ToArray(),locales=Locales(),broken=running.Where(k=>k.Value.Broken).Select(k=>k.Key).ToArray()});
+            if(q.op=="live")return json.Serialize(new{networkNames=data.profiles.Where(f=>reports.ContainsKey(f.id)).ToDictionary(f=>f.id,f=>f.name),reports,exits,health=HealthState(),data.networkOptions,jobs,notices,recovery,upgrades=data.profiles.Where(CanUpgrade).Select(p=>p.id).ToArray(),gpuStates=running.Where(x=>x.Value.location!=null).ToDictionary(x=>x.Key,x=>x.Value.location.gpuState),pids=running.ToDictionary(x=>x.Key,x=>x.Value.proc.Id),last=data.profiles.Where(f=>f.last!="").ToDictionary(f=>f.id,f=>f.last),live=running.Keys.ToArray(),locales=Locales(),broken=running.Where(k=>k.Value.Broken).Select(k=>k.Key).ToArray()});
             if(q.op=="state")return json.Serialize(new{
-                setupNeeded=!File.Exists(path),
-                reports,exits,health=HealthState(),data.networkOptions,jobs,notices,recovery,upgrades=data.profiles.Where(CanUpgrade).Select(p=>p.id).ToArray(),data.autoBackup,pids=running.ToDictionary(x=>x.Key,x=>x.Value.proc.Id),data.profiles,data.groups,nodes=data.nodes.Select(n=>n.Public()).ToArray(),live=running.Keys.ToArray(),
+                setupNeeded=!File.Exists(path),data.templates,
+                reports,exits,health=HealthState(),data.networkOptions,jobs,notices,recovery,upgrades=data.profiles.Where(CanUpgrade).Select(p=>p.id).ToArray(),data.autoBackup,gpuStates=running.Where(x=>x.Value.location!=null).ToDictionary(x=>x.Key,x=>x.Value.location.gpuState),pids=running.ToDictionary(x=>x.Key,x=>x.Value.proc.Id),data.profiles,data.groups,nodes=data.nodes.Select(n=>n.Public()).ToArray(),live=running.Keys.ToArray(),
                 broken=running.Where(k=>k.Value.Broken).Select(k=>k.Key).ToArray(),choices=Engines.List(),
                 fpKey=Engines.FpKey,legacyKey=Engines.LegacyKey,zones=Fingerprint.Zones,threads=Fingerprint.Threads,
                 languages=LocalePolicy.Languages,locales=Locales(),
                 screens=Fingerprint.Screens,memorySizes=Fingerprint.MemorySizes,gpuModels=GraphicsPolicy.Models(),
+                launchSwitches=EnvironmentPolicy.Switches,localThreads=Environment.ProcessorCount,
                 subscriptions=data.subscriptions.Select(x=>x.Public()).ToArray(),core=Core.Version,corePath=Core.Exe,previousCore=XrayManager.Previous,root
             });
             var d=json.Deserialize<Data>(json.Serialize(data));
@@ -315,6 +361,10 @@ partial class Workspace {
             string msg="已保存";
             var warnings=new List<string>();
             switch(q.op){
+                case "saveTemplate":case "deleteTemplate":
+                    ChangeTemplate(d,q);
+                    Save(d);
+                    return json.Serialize(new{d.templates});
                 case "unsubscribe":
                     d.subscriptions.RemoveAll(x=>x.id==q.id);
                     msg="已移除订阅，已导入的节点和环境保持不变。";break;
@@ -402,7 +452,7 @@ partial class Workspace {
             }
             Save(d);
             if((q.op=="save"||q.op=="add")&&q.tickets!=null)foreach(var key in q.tickets)drafts.Remove(key);
-            return json.Serialize(new{msg,warnings});
+            return json.Serialize(new{msg,warnings,savedId=q.op=="save"?q.profile.id:null});
         }
     }
 }

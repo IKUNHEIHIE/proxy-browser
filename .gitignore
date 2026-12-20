@@ -18,6 +18,7 @@ Proxy-Browser-*-win64.zip
 
 # Local archives, credentials and diagnostics
 *.exe
+*.lnk
 *.zip
 *.7z
 *.log

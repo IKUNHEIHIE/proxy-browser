@@ -77,6 +77,68 @@ class GraphicsTest {
         }
         Console.WriteLine("PASS FingerprintJS "+cases.Count+" local configurations");
     }
+    static void Diagnostics(string root,string html,string marker){
+        string script=@"if(!window.testing){
+          window.testing=true
+          setTimeout(async()=>{
+            try{
+              const code=()=>document.querySelector('[data-baseline-code]')?.dataset.baselineCode
+              const action=opts.get('test')
+              const before=code()
+              if(!worker||fontDiff===null||fontDiff.length||fail)throw Error('page or Worker mismatch')
+              if(action==='save'||action==='other'){
+                if(before)throw Error('unexpected baseline')
+                document.querySelector('[data-a=saveBaseline]').click()
+              }else if(action==='clear')document.querySelector('[data-a=clearBaseline]').click()
+              const measure=action==='performance'||action==='change'
+              if(measure)document.querySelector('[data-a=benchmark]').click()
+              for(let i=0;i<80;i++){
+                await new Promise(r=>setTimeout(r,50))
+                if(!measure||document.querySelector('[data-timing]'))break
+              }
+              const timing=document.querySelector('[data-timing]')?.innerText||''
+              if(measure&&!timing.includes('ms'))throw Error('benchmark failed')
+              const difference=document.querySelector('.comparison')?.innerText||''
+              if(action==='change'&&!difference.includes('文本宽度摘要'))throw Error('font restriction not reflected in measurements')
+              document.title=['ReportOK',before,code(),mode,path,background,fontMode,main.renderer,timing,document.querySelector('.comparison')?'changed':'same','END'].join('|')
+            }catch(e){document.title='ReportError '+e.message}
+          },100)
+        }";
+        File.WriteAllText(Path.Combine(root,"inspect.html"),html.Replace(marker,script),new UTF8Encoding(false));
+        var a=new Profile{id=Guid.NewGuid().ToString("N"),engine=Engines.FpKey,seed=128,network="direct",
+            varyCanvas=true,colorProfile="srgb",blockDevices=true,blockXR=true};
+        string args=Browser.Arguments(a,"test",null);
+        Require(!args.Contains("use-angle")&&!args.Contains("disable-gpu")&&!args.Contains("fingerprint-font"),"Forced rendering or font restriction");
+        string saved=null;
+        foreach(string action in new[]{"save","other","performance","change","clear","empty"}){
+            var p=action=="other"?new Profile{id=Guid.NewGuid().ToString("N"),engine=Engines.FpKey,seed=234,network="direct"}:a;
+            p.warp=p.varyFonts=action=="change";
+            using(var browser=new Browser(p,null,root,Browser.InspectionUrl(root,p)+"&test="+action)){
+                try{
+                    string title="";
+                    for(int i=0;i<100&&browser.Alive;i++){
+                        Thread.Sleep(160);browser.proc.Refresh();title=browser.proc.MainWindowTitle;
+                        if(title.StartsWith("ReportError")||title.StartsWith("ReportOK|")&&title.Contains("|END"))break;
+                    }
+                    Console.WriteLine(action+" "+title);
+                    Require(title.StartsWith("ReportOK|")&&title.Contains("|END"),"Diagnostic page failed");
+                    var fields=title.Split('|');
+                    Require(fields[4]==fields[5],"WebGL page and worker paths differ");
+                    if(action=="save"){saved=fields[2];Require(saved.Length==8,"Missing saved baseline");}
+                    if(action=="other")Require(fields[2].Length==8&&fields[2]!=saved,"Shared baseline");
+                    if(action=="performance"||action=="change"||action=="clear")Require(fields[1]==saved,"Lost baseline");
+                    if(action=="performance")Require(fields[9]=="same","Unexpected change across restart");
+                    if(action=="change")Require(fields[4]=="软件渲染"&&fields[6]=="限制字体"&&fields[9]=="changed","WARP or comparison");
+                    else Require(fields[3]=="浏览器自动"&&fields[6]=="浏览器默认","Unexpected settings");
+                    if(action=="clear"||action=="empty")Require(fields[2]=="","Clear failed");
+                }finally{
+                    browser.Close();
+                    Require(browser.proc.WaitForExit(9000),"Window did not close");
+                }
+            }
+        }
+        Console.WriteLine("PASS diagnostic page, two profiles, restart, software rendering, performance and clear");
+    }
     static int Main(string[] options){
         try{
             var js=new JavaScriptSerializer();
@@ -102,6 +164,7 @@ class GraphicsTest {
             const string marker="document.body.dataset.worker=worker?'ready':'missing'";
             string html=File.ReadAllText("src/inspect.html");
             Require(html.Contains(marker),"Missing report hook");
+            if(options.Contains("--diagnostics")){Diagnostics(root,html,marker);return 0;}
             string report=@"const ok=k=>!!worker&&/Microsoft Basic Render Driver/i.test(main[k])&&worker[k]===main[k]
                 const match=r=>!!model&&graphicsStatus(r,model)==='型号与架构相容'
                 document.title=['IsletGraphics',fail,!!worker,ok('renderer'),ok('renderer2'),screen.colorDepth,gamut,range('dynamic-range'),total,range('video-dynamic-range'),match(main),match(worker),main.adapter.vendor,main.adapter.architecture,main.renderer,'END'].join('|')";

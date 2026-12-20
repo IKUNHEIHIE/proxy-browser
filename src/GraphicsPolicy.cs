@@ -87,7 +87,9 @@ static class GraphicsPolicy {
     }
     public static string Inspection(Profile p){
         var m=Check(p);
-        return (p.warp?"&warp=1":"")+(p.colorProfile==""?"":"&color="+p.colorProfile)+
+        return (p.warp?"&warp=1":"")+(p.noGPU||p.strictGL?"&gpuDisabled=1":"")+
+            (p.engine==Engines.FpKey&&p.varyFonts?"&fontPolicy=limited":"")+
+            (p.colorProfile==""?"":"&color="+p.colorProfile)+
             (m==null?"":"&model="+Uri.EscapeDataString(m.name)+"&arch="+m.architecture);
     }
 }

@@ -66,7 +66,7 @@ static class XrayManager {
         ServicePointManager.SecurityProtocol|=SecurityProtocolType.Tls12;
         var req=(HttpWebRequest)WebRequest.Create(url);
         req.AllowAutoRedirect=false;req.Timeout=20000;req.ReadWriteTimeout=45000;
-        req.UserAgent="ProxyBrowser-Xray-Manager/0.17";
+        req.UserAgent="ProxyBrowser-Xray-Manager/0.21";
         var res=(HttpWebResponse)req.GetResponse();
         if(follow&&(int)res.StatusCode==302){
             string location=res.Headers["Location"];res.Dispose();

@@ -399,9 +399,9 @@ body {
   color: #20364c;
 }
 .fui-DialogSurface.editor {
-  width: min(1080px, 96vw);
+  width: min(1180px, 96vw);
   max-width: none;
-  height: min(790px, 94dvh);
+  height: min(840px, 90dvh);
 }
 .fui-DialogSurface.popup {
   width: min(540px, 94vw);
@@ -509,7 +509,7 @@ body {
 }
 .editorBody {
   display: grid;
-  grid-template-columns: minmax(0, 1fr) 300px;
+  grid-template-columns: minmax(0, 1fr) 340px;
   flex: 1;
   min-height: 0;
 }
@@ -762,3 +762,50 @@ body {
 .summary .changed span { font-weight: 600; color: #075fba; }
 .summary del { display: block; color: #6b7e91; font-size: 12px; }
 .summary > .fui-Select, .summary > .fui-MessageBar { margin-top: 10px; width: 100%; }
+
+/* Create and edit share the workbench's Fluent tokens and focus styles. */
+.editor .editorBody { min-width: 0; }
+.editor .editorBody > section { padding: 20px 24px; gap: 16px; }
+.editor .fields > *, .editor .fui-Accordion, .editor .fui-AccordionPanel { min-width: 0; }
+.editor .fields .fui-Input, .editor .fui-Select, .editor .fui-Textarea { width: 100%; min-width: 0; }
+.editor .fui-Select select, .editor .fui-Combobox input { min-width: 0; text-overflow: ellipsis; }
+.editor .routeCard .fields { gap: 8px; }
+.editor .routeActions, .editor .line { flex-wrap: wrap; }
+.editor .routeActions .fui-Checkbox { margin-left: auto; }
+.editor .numberTools .fui-Input { flex: 1; }
+.editor .folds > .fui-AccordionItem { border-bottom: 1px solid #e0ebf5; }
+.editor .folds .fui-AccordionHeader button { padding: 10px 4px; color: #183e61; font-weight: 600; }
+.editor .folds .fui-AccordionPanel { margin: 0; padding: 4px 2px 16px; }
+.editor .summary { padding: 18px; }
+.editor .summary .engineLine { margin: 12px 0 2px; display:flex; align-items:center; justify-content:space-between; gap:8px; }
+.editor .summary .engineLine .fui-Badge { flex-shrink:0; }
+.editor .summary .draft { margin: 0; padding: 0; border: 0; background: transparent; }
+.editor .summaryGroup { border-top: 1px solid #dceafa; padding-top: 10px; margin-top: 12px; }
+.editor .summary dl { margin: 6px 0 10px; }
+.editor .summary dl div { padding: 3px 0; align-items: baseline; }
+.editor .summary .fui-Link { color: #325879; text-align:left; }
+.editor .summary .fui-Link:hover { color: #0968bb; }
+.editor .summary dd .fui-Button { min-width: 22px; width:22px; height:22px; padding:0; margin-left:4px; }
+.editor .summary .fui-Caption1 { display:block; margin-top:8px; }
+.editor .plan {overflow:auto; padding:16px 24px; min-height:0; overflow-wrap:anywhere;}
+.editor .plan .fui-Table {min-width:650px; margin-top:12px;}
+.editor .plan .fui-TableCell {padding:5px 8px;}
+.editor .plan .fui-Select {max-width:100%;}
+.editor .panelFooter .fui-MessageBar {flex:1 1 240px; max-height:92px; overflow:auto;}
+@media(max-width:1110px) {
+  .editor .editorBody {grid-template-columns:minmax(0,1fr) 292px;}
+  .editor .editorBody > section,.editor .summary {padding:14px;}
+}
+@media(max-width:850px) {
+  .editor .editorBody > section {overflow:visible;}
+  .editor .summary {border-top:1px solid #cde3f8;}
+  .editor .editorContent .fui-Tab {padding:10px;}
+  .editor .fui-DialogTitle,.editor .fui-DialogActions {padding:10px 14px;}
+}
+@media(max-width:620px) {
+  .editor .editorContent > .fui-TabList {padding-inline:4px;}
+  .editor .editorContent .fui-Tab {padding:9px 6px;}
+  .editor .editorContent .fui-Tab__icon {display:none;}
+  .editor .panelFooter > .line {gap:6px;}
+  .editor .routeActions .fui-Checkbox {margin-left:0;}
+}

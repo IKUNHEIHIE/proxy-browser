@@ -14,7 +14,9 @@ partial class Workspace {
         if(obj==null||!new[]{"profiles","nodes","groups","seq"}.All(obj.ContainsKey))
             throw new InvalidDataException("工作区缺少必要字段。");
         var d=json.Deserialize<Data>(raw);
-        if(d.networkOptions==null||!d.networkOptions.Valid()||d.exits==null||d.subscriptions==null||d.subscriptions.Any(s=>s==null||!ValidId(s.id)||String.IsNullOrEmpty(s.secret))||
+        if(d.templates==null||d.templates.Count>100||d.templates.Any(t=>t==null||!ValidId(t.id)||String.IsNullOrWhiteSpace(t.name))||
+           d.templates.Select(t=>t.id).Distinct().Count()!=d.templates.Count||
+           d.networkOptions==null||!d.networkOptions.Valid()||d.exits==null||d.subscriptions==null||d.subscriptions.Any(s=>s==null||!ValidId(s.id)||String.IsNullOrEmpty(s.secret))||
            d.profiles==null||d.nodes==null||d.groups==null||d.seq<0||
            d.profiles.Any(f=>f==null||!ValidId(f.id)||String.IsNullOrWhiteSpace(f.name)||String.IsNullOrWhiteSpace(f.engine))||
            d.profiles.Select(f=>f.id).Distinct().Count()!=d.profiles.Count||

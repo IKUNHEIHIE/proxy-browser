@@ -22,12 +22,16 @@ class Revision {
         bool modern=p.engine==Engines.FpKey;
         return new Revision{
             time=time,seed=p.seed,deviceName=p.deviceName,mac=p.mac,
-            cpu=Engines.IsFingerprint(p.engine)?Fingerprint.Count(p).ToString():"",
-            ram=modern?Fingerprint.Memory(p):"",screen=modern?Fingerprint.Screen(p):"",
+            cpu=p.cpu=="native"?"本机":Engines.IsFingerprint(p.engine)?Fingerprint.Count(p).ToString():"",
+            ram=p.ram=="native"?"本机":modern?Fingerprint.Memory(p):"",screen=modern?Fingerprint.Screen(p):"",
             graphics=p.warp?"WARP":p.noGL||p.strictGL?"限制 WebGL":p.gpuModel!=""?p.gpuModel:"默认",
             color=p.colorProfile,lang=p.ipLang?"IP":p.lang,zone=p.ipZone?"IP":p.timezone,location=p.geo,
             privacy=String.Join(" · ",new[]{p.blockCamera?"禁用摄像头":null,p.blockMic?"禁用麦克风":null,
-                p.blockLan?"限制本地网络":null,p.blockCanvas?"限制 Canvas":null,p.restrictRtc?"限制 UDP":null,
+                p.portGuard?"端口保护 "+p.portAllow:null,p.noWebGPU?"禁用 WebGPU":null,p.preferGPU?"优先硬件加速":null,
+                p.dnt==""?null:"DNT "+p.dnt,p.launchOptions==""?null:p.launchOptions.Replace("\n"," "),
+                p.blockLan?"限制本地网络":null,p.blockCanvas?"限制 Canvas":p.canvasFrames?"限制跨源 Canvas":null,
+                p.rtcPolicy=="off"?"禁用网页连接":p.rtcPolicy=="udp"?"代理 UDP":p.rtcPolicy=="relay"?"仅 TURN 中继":p.restrictRtc?"限制 UDP":null,
+                p.probeUdp?"节点 UDP 探测":null,
                 p.varyFonts?"限制字体":null,p.varyCanvas&&!p.blockCanvas?"Canvas 扰动":null,
                 p.blockDevices?"限制外设":null,p.blockXR?"限制 XR":null,p.geoAllow?"允许定位":null,
                 p.noGPU?"禁用 GPU":null,p.reduceMotion?"减少动效":null,p.requireProxy?"锁定代理":null,
@@ -71,6 +75,10 @@ partial class Workspace {
             }
         }
         f.Check(d);
+        if(f.localName!="")f.deviceName=f.localName;
+        else if(old!=null&&old.localName!=""&&!rotate)f.deviceName=new DeviceDraft(f.seed).deviceName;
+        if(f.localMac!="")f.mac=f.localMac=f.localMac.ToUpperInvariant();
+        else if(old!=null&&old.localMac!=""&&!rotate)f.mac=new DeviceDraft(f.seed).mac;
         var now=Revision.Capture(f,"");
         var prior=old==null?null:Revision.Capture(old,"");
         if(prior==null||json.Serialize(prior)!=json.Serialize(now)){

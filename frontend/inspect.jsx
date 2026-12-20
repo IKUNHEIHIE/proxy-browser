@@ -20,6 +20,84 @@ import {
 } from '@fluentui/react-components'
 import { ArrowSync20Regular } from '@fluentui/react-icons'
 import { theme } from './theme.mjs'
+import { canvasModes, rtcModes } from './model.mjs'
+import { baselineKey, observations, parseBaseline, changes } from './baseline.mjs'
+
+function Rendering({ diagnostics: d }) {
+  const warning = [d.path, d.background].some(x => x !== '硬件渲染迹象')
+  return <Card appearance="outline">
+    <div className="row">
+      <Subtitle1>图形与字体</Subtitle1>
+      <Badge appearance="tint" color={warning ? 'informative' : 'success'}>页面 · {d.path}</Badge>
+    </div>
+    <dl>
+      <dt>图形配置</dt><dd>{d.mode}</dd>
+      <dt>WebGL 实测</dt><dd>页面 · {d.path}　/　Worker · {d.background}</dd>
+      <dt>WebGPU {d.webgpuOff ? '限制' : '实测'}</dt><dd>页面 · {d.gpuPage || '未确认'}　/　Worker · {d.gpuWorker || '未确认'}</dd>
+      <dt>字体配置</dt><dd>{d.fontMode}</dd>
+      <dt>文字宽度实测</dt><dd>{!d.fontDiff ? '两端数据不完整' : d.fontDiff.length
+        ? '测量不同的字体有 ' + d.fontDiff.join('、') : '页面与 Worker 的 9 组样本文字宽度相同'}</dd>
+    </dl>
+    <Caption1>路径依据 WebGL 1 和 2 公开的渲染器名称推断。型号设置可能影响读数，不能据此确认实际 GPU 负载。文字宽度会受字体回退影响，不能用来清点已安装字体。</Caption1>
+  </Card>
+}
+
+function Privacy({ diagnostics: d }) {
+  const expected = d.rtc === 'off' ? '不可用' : ['relay','udp'].includes(d.rtc) ? '仅中继' : '可创建'
+  return <Card appearance="outline">
+    <Subtitle1>Canvas 与 WebRTC</Subtitle1>
+    <dl>
+      <dt>Canvas 策略</dt><dd>{canvasModes[d.canvasMode] || '未指定'}</dd>
+      <dt>本地端口保护</dt><dd>{d.guard?'已配置 · 本页不探测本地服务':'未配置'}</dd>
+      <dt>纯色像素偏差</dt><dd>{d.solid}</dd>
+      <dt>读取 / 重画差异</dt><dd>{d.repeated ? d.repeated + ' 像素（各 10 次最大值）' : '无法比较'}</dd>
+      <dt>WebRTC 策略</dt><dd>{rtcModes[d.rtc] || '未指定'} · {d.connection}{d.rtc && expected !== d.connection && ' · 请核对策略'}</dd>
+    </dl>
+    <Caption1>纯色样本仅衡量本页像素，稳定的扰动也可能有偏差。本地连接检查不发送探测包，不验证代理路由或通话质量。</Caption1>
+  </Card>
+}
+function Baseline({ rows }) {
+  function read() {
+    try { return { saved: parseBaseline(localStorage.getItem(baselineKey)) } }
+    catch { return { error: '无法读取本地基准。请检查存储权限，或清除损坏的记录。' } }
+  }
+  const [{ saved, error }, setState] = useState(read)
+  const current = observations(rows)
+  const diff = saved ? changes(saved.values, current) : []
+  function save(clear) {
+    try {
+      if (clear) localStorage.removeItem(baselineKey)
+      else {
+        const code = crypto.randomUUID().slice(0, 8).toUpperCase()
+        localStorage.setItem(baselineKey, JSON.stringify({ code, time: Date.now(), values: current }))
+      }
+      setState(read())
+    } catch { setState({ saved, error: '无法更新本地基准，请检查浏览器存储权限。' }) }
+  }
+  return <Card appearance="outline" data-a="baseline">
+    <div className="row">
+      <Subtitle1>重启对照与本地存储</Subtitle1>
+      <div className="tools">
+        <Button data-a="saveBaseline" onClick={() => save(false)}>{saved ? '更新基准' : '保存本次基准'}</Button>
+        {(saved || error) && <Button data-a="clearBaseline" onClick={() => save(true)}>清除基准</Button>}
+      </div>
+    </div>
+    <Text role="status" data-baseline-code={saved?.code}>{error || (saved
+      ? '基准 ' + saved.code + ' · ' + new Date(saved.time).toLocaleString() +
+        (diff.length ? ' · ' + diff.length + ' 项读数变化' : ' · 可比较的读数没有变化')
+      : '当前页面尚未保存基准。保存后，重启同一环境并再次打开实测页即可对照。')}</Text>
+    {diff.length > 0 && <div className="tableWrap">
+      <Table className="comparison" aria-label="与已保存基准的差异">
+        <TableHeader><TableRow>{['检测项', '已保存', '本次'].map(x =>
+          <TableHeaderCell key={x}>{x}</TableHeaderCell>)}</TableRow></TableHeader>
+        <TableBody>{diff.map(([name, from, to]) =>
+          <TableRow key={name}><TableCell>{name}</TableCell><TableCell>{from}</TableCell><TableCell>{to}</TableCell></TableRow>)}</TableBody>
+      </Table>
+    </div>}
+    <Caption1>仅在点击保存后，将图形、字体、Canvas、音频、屏幕、处理器、内存及语言时区读数和随机编号写入此页的 localStorage。基准只保留一份，不上传。系统更新和设置变化也可能改变读数。</Caption1>
+    <Caption1>在另一个独立环境打开此页，不应看到相同的基准编号。如出现相同编号，请检查是否复制、恢复或共用了资料目录。此检查仅覆盖当前本地页面的存储，不代表所有网站数据均已隔离。</Caption1>
+  </Card>
+}
 
 const root = createRoot(document.getElementById('root'))
 function LocationCheck() {
@@ -84,22 +162,28 @@ function LocalDiagnostics() {
     try {
       const canvas = document.createElement('canvas')
       canvas.width = canvas.height = 256
-      gl = canvas.getContext('webgl2')
+      gl = canvas.getContext('webgl2', { antialias: false })
       if (!gl) throw Error()
       const results = []
+      const buffer = new Uint8Array(256 * 256 * 4)
+      gl.enable(gl.SCISSOR_TEST)
       for (let round=0; round<6; round++) {
         await new Promise(resolve => setTimeout(resolve, 16))
         const start = performance.now()
-        for (let i=0;i<32;i++) {
-          gl.clearColor(i/32,round/6,0.5,1)
+        for (let i=0;i<64;i++) {
+          gl.scissor((i % 8) * 32, Math.floor(i / 8) * 32, 32, 32)
+          gl.clearColor(i/64,round/6,0.5,1)
           gl.clear(gl.COLOR_BUFFER_BIT)
         }
-        gl.finish()
-        if (gl.isContextLost()) throw Error()
-        if (round) results.push(performance.now() - start)
+        // Read back once so deferred clears are included. Discard the pixels.
+        gl.readPixels(0, 0, 256, 256, gl.RGBA, gl.UNSIGNED_BYTE, buffer)
+        const elapsed = performance.now() - start
+        if (gl.isContextLost() || gl.getError() !== gl.NO_ERROR) throw Error()
+        if (round) results.push(elapsed)
       }
-      setTiming('WebGL 2 · 32 次清屏耗时中位数 ' + results.sort((a,b)=>a-b)[2].toFixed(2) + ' ms')
-    } catch { setTiming('WebGL 2 不可用或测试中断。') }
+      const median = results.sort((a,b)=>a-b)[2]
+      setTiming('WebGL 2 · 绘制与读回耗时中位数 ' + (median < 0.005 ? '低于计时精度' : median.toFixed(2) + ' ms'))
+    } catch { setTiming('WebGL 2 不可用、读回受限或测试中断。') }
     finally { gl?.getExtension('WEBGL_lose_context')?.loseContext(); setPending(false) }
   }
   return <Card appearance="outline">
@@ -108,7 +192,7 @@ function LocalDiagnostics() {
       <Button data-a="voices" onClick={list}>查看语音列表</Button>
       <Button data-a="benchmark" onClick={benchmark} disabled={pending}>{pending ? '测试中…' : '测试图形性能'}</Button>
     </div>
-    <Caption1>仅在点击后读取语音名称和语言，不播放声音。图形测试使用 256 × 256 画布，预热后测量 5 轮，仅供相同条件下比较。</Caption1>
+    <Caption1>仅在点击后读取语音名称和语言，不播放声音。图形测试在 256 × 256 画布上绘制 64 个色块并读回，预热后测量 5 轮。结果包含数据传输时间，仅供相同条件下比较。</Caption1>
     {timing && <Text role="status" data-timing>{timing}</Text>}
     {voices && (Array.isArray(voices) ? <details open><summary>网页可见的语音 · {voices.length} 项</summary>
       <ul>{voices.map((v,i)=><li key={i}>{v}</li>)}</ul></details> : <Text>{voices}</Text>)}
@@ -147,8 +231,11 @@ window.renderReport = (report, onReady) =>
                 以下计数只反映明确配置的项目。兼容性提示单独列出。本页不采集 HTTP 请求头，也不判定匿名性。
               </Caption1>
             </Card>
-            <LocationCheck />
+            <Rendering diagnostics={report.diagnostics} />
+            <Privacy diagnostics={report.diagnostics} />
             <LocalDiagnostics />
+            <Baseline rows={report.rows} />
+            <LocationCheck />
             <Card appearance="outline">
               <div className="row">
                 <Subtitle1>隐私与显示设置</Subtitle1>

@@ -1,7 +1,7 @@
 {
   "name": "proxy-browser",
   "private": true,
-  "version": "0.17.0",
+  "version": "0.21.0",
   "license": "Apache-2.0",
   "scripts": {
     "build": "node scripts/bundle.mjs",

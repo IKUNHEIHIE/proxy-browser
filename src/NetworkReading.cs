@@ -8,6 +8,7 @@ using System.Linq;
 using Map=System.Collections.Generic.Dictionary<string,object>;
 
 class NetworkReading {
+    public string udp="",udpIp="",rtcMode="";
     public string v4="",v6="",dns="",rtc="",error="",time="";
     public string[] resolvers=new string[0],candidates=new string[0];
     public int lookups,requested;

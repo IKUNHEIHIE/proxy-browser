@@ -90,7 +90,7 @@ static class Engines {
         var request=(HttpWebRequest)WebRequest.Create(url);
         request.AllowAutoRedirect=false;
         request.Timeout=20000;request.ReadWriteTimeout=45000;
-        request.UserAgent="ProxyBrowser/0.17 (Windows x64)";
+        request.UserAgent="ProxyBrowser/0.21 (Windows x64)";
         var response=(HttpWebResponse)request.GetResponse();
         if(url==FpUrl && (int)response.StatusCode==302){
             string location=response.Headers["Location"];

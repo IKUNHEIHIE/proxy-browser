@@ -12,6 +12,52 @@ class Maintenance {
         if(!SpinWait.SpinUntil(()=>!w.HasWork,30000))throw new Exception("jobs stalled");
     }
     class DraftReply { public DeviceDraft[] items; }
+    static void EditorTest(string root){
+        Browser.Paths["Chrome"]=typeof(Maintenance).Assembly.Location;
+        var w=new Workspace(root);
+        var json=new JavaScriptSerializer();
+        Func<object,string> send=q=>w.Dispatch(json.Serialize(q));
+        var input=new Profile{name="source",launchOptions="--disable-notifications",geo="custom",latitude="10",longitude="20",accuracy="100",
+            geoAllow=true,alias="sensitive-account",urls="https://private.invalid",proxy="private-id",portGuard=true,portAllow="3306",
+            localName="PRIVATE",skipNetwork=true,rtcPolicy="udp",turnIp="9.9.9.9"};
+        var template=new{op="saveTemplate",name="sample",profile=input};
+        string response=send(template);
+        Check(!response.Contains("sensitive-account")&&!response.Contains("private")&&!response.Contains("3306")&&
+            !response.Contains("PRIVATE")&&!response.Contains("latitude")&&!response.Contains("9.9.9.9"),"private data excluded");
+        Reject(()=>send(template),"reject duplicate template");
+        var stored=new Workspace(root).data.templates.Single();
+        Check(stored.portGuard&&stored.geo=="block"&&stored.rtcPolicy=="off"&&stored.skipNetwork,"persistent preferences");
+        send(new{op="deleteTemplate",id=stored.id});
+        Check(!new Workspace(root).data.templates.Any(),"remove saved template");
+        var created=json.Deserialize<System.Collections.Generic.Dictionary<string,object>>(send(new{op="save",profile=new Profile{name="example"}}));
+        Check(w.data.profiles.Single().id==(string)created["savedId"],"created id for launch");
+        Reject(()=>send(new{op="routePreview",id="missing"}),"missing node never uses direct connection");
+        var v4=json.Serialize(RoutePreview.Read(service=>service==ExitEndpoint.Region?
+            "{\"success\":true,\"ip\":\"1.1.1.1\",\"country_code\":\"AU\",\"timezone\":{\"id\":\"Australia/Sydney\"}}":"2606:4700:4700::1111"));
+        Check(v4.Contains("1.1.1.1")&&v4.Contains("Australia/Sydney")&&v4.Contains("2606:4700:4700::1111"),"two endpoint result");
+        var partial=json.Serialize(RoutePreview.Read(service=>{
+            if(service==ExitEndpoint.IPv6)throw new IOException();
+            return "{\"success\":true,\"ip\":\"8.8.8.8\"}";
+        }));
+        Check(partial.Contains("8.8.8.8")&&partial.Contains("\"ipv6\":\"\""),"unknown IPv6 is not a failure");
+        Reject(()=>RoutePreview.Read(service=>"{\"success\":true,\"ip\":\"127.0.0.1\"}"),"reject invalid exit");
+        Check(w.data.exits.Count==0,"previews do not become browser history");
+    }
+    static void OfflineRoute(string root){
+        Core.Inspect();
+        var w=new Workspace(root);
+        var json=new JavaScriptSerializer();
+        Func<object,string> send=q=>w.Dispatch(json.Serialize(q));
+        send(new{op="node",name="unreachable",link="socks5://127.0.0.1:1"});
+        var id=w.data.nodes.Single().id;
+        Reject(()=>send(new{op="routePreview",id}),"unreachable node has no preview");
+        var p=new Profile{name="Offline",engine="Chrome",proxy=id,requireProxy=true,verifyRoute=true};
+        send(new{op="save",profile=p});
+        var saved=w.data.profiles.Single();
+        send(new{op="open",id=saved.id});
+        Idle(w);
+        Check(w.running.Count==0&&send(new{op="live"}).Contains("未能通过节点"),"preflight blocks dead node before browser launch");
+    }
     static void DraftTest(string root){
         // This test process only saves drafts. Use a local path fixture for
         // Profile.Check without installing or launching a third-party browser.
@@ -94,6 +140,11 @@ class Maintenance {
         }
     }
     static void Main(string[] args){
+        if(args.Contains("--offline-route")){
+            try{OfflineRoute(Path.GetFullPath(args[0]));}catch(Exception e){Console.WriteLine(e.Message);Environment.ExitCode=1;}
+            return;
+        }
+        if(args.Contains("--editor")){EditorTest(Path.GetFullPath(args[0]));return;}
         if(args.Length>0&&args[0]=="release"){Console.WriteLine(new JavaScriptSerializer().Serialize(Engines.CheckRelease()));return;}
         string root=Path.GetFullPath(args[0]);
         if(args.Length>1&&args[1]=="--desktop"){
