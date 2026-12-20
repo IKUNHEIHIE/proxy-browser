@@ -13,6 +13,10 @@ class Maintenance {
     }
     class DraftReply { public DeviceDraft[] items; }
     static void DraftTest(string root){
+        // This test process only saves drafts. Use a local path fixture for
+        // Profile.Check without installing or launching a third-party browser.
+        Engines.Root=Path.Combine(root,"engines");
+        Browser.Paths[Engines.FpKey]=typeof(Maintenance).Assembly.Location;
         var w=new Workspace(root);
         var json=new JavaScriptSerializer();
         Func<object,string> send=q=>w.Dispatch(json.Serialize(q));
