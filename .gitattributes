@@ -1,0 +1,7 @@
+* text=auto eol=lf
+*.cmd text eol=crlf
+*.png binary
+*.ico binary
+src/app.js linguist-generated=true
+src/inspect.html linguist-generated=true
+src/LocaleCatalog.cs linguist-generated=true

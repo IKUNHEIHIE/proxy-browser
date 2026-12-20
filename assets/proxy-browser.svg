@@ -1,0 +1,23 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="512" height="512" viewBox="0 0 128 128">
+  <title>Proxy Browser</title>
+  <defs>
+    <linearGradient id="sky" x1=".22" y1="0" x2=".72" y2="1">
+      <stop stop-color="#68ecff"/><stop offset=".36" stop-color="#17baff"/>
+      <stop offset=".75" stop-color="#1073fa"/><stop offset="1" stop-color="#2353ed"/>
+    </linearGradient>
+    <linearGradient id="sea" x1=".2" y1="0" x2=".86" y2=".95">
+      <stop stop-color="#16bafa"/><stop offset=".47" stop-color="#0973f1"/>
+      <stop offset="1" stop-color="#3432cc"/>
+    </linearGradient>
+    <linearGradient id="trail" x1=".02" y1=".75" x2=".93" y2=".16">
+      <stop stop-color="#116cfa"/><stop offset=".53" stop-color="#00d9ff"/><stop offset="1" stop-color="#9cfff6"/>
+    </linearGradient>
+    <linearGradient id="letter" x1=".5" y1=".4" x2=".15" y2="1">
+      <stop stop-color="#fff"/><stop offset="1" stop-color="#aff5ff"/>
+    </linearGradient>
+  </defs>
+  <circle cx="64" cy="64" r="61" fill="url(#sky)"/>
+  <path d="M4 75C13 35 51 12 88 21C108 25 123 40 125 61A61 61 0 0 1 4 75Z" fill="url(#sea)"/>
+  <path d="M9 90C30 110 87 94 121 56C124 53 126 52 126 55C126 79 94 105 57 112C33 117 16 106 9 90Z" fill="url(#trail)"/>
+  <path fill="url(#letter)" fill-rule="evenodd" d="M24 105L43 35Q45 28 53 28H77C95 28 105 41 101 57C97 73 83 82 66 82H54L50 97Q39 103 24 105ZM59 64H70C77 64 82 60 83 54Q84 46 75 46H64Z"/>
+</svg>

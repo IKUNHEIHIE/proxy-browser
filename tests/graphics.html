@@ -1,0 +1,14 @@
+<!doctype html>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="connect-src 'none'; object-src 'none'; form-action 'none'; base-uri 'none'">
+<title>Proxy Browser · FingerprintJS 本地对照</title>
+<p>仅检查本机临时环境的图形输出。检查完成后自动关闭。</p>
+<script src="./fp.min.js"></script>
+<script>
+FingerprintJS.load({monitoring:false}).then(agent=>agent.get()).then(({components:c})=>{
+  const gl=c.webGlBasics.value
+  const driver=gl?.rendererUnmasked||''
+  document.title=['IsletLibrary',c.colorDepth.value,c.colorGamut.value,c.hdr.value,
+    /Microsoft Basic Render Driver/i.test(driver),gl?.vendorUnmasked||'unknown',driver,'END'].join('|')
+}).catch(e=>{document.title='IsletLibrary|error|'+e.name+'|END'})
+</script>

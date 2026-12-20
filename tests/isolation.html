@@ -1,0 +1,50 @@
+<!doctype html><meta charset="utf-8"><title>Islet storage test</title>
+<p>Proxy Browser · 正在验证临时环境的存储隔离，完成后自动关闭。</p>
+<script>
+const params=new URLSearchParams(location.search),id=params.get('id'),phase=params.get('phase')
+const writing=phase==='write'
+let step='cookie'
+function check(key,value,expected=writing?null:id){
+ step=key
+ if(value!==expected)throw Error(String(value)+' expected '+expected)
+}
+async function test(){
+ check('Cookie',document.cookie.match(/(?:^|; *)probe=([^;]+)/)?.[1]??null)
+ check('localStorage',localStorage.getItem('probe'))
+ if(writing){
+  document.cookie='probe='+id+'; Path=/; Max-Age=900'
+  localStorage.setItem('probe',id)
+ }
+ step='IndexedDB'
+ const old=await new Promise((resolve,reject)=>{
+  const req=indexedDB.open('suite',1)
+  req.onupgradeneeded=()=>req.result.createObjectStore('values')
+  req.onerror=()=>reject(req.error)
+  req.onsuccess=()=>{
+   const db=req.result,tx=db.transaction('values',writing?'readwrite':'readonly')
+   const store=tx.objectStore('values'),get=store.get('probe')
+   if(writing)store.put(id,'probe')
+   tx.onabort=()=>reject(tx.error)
+   tx.oncomplete=()=>{db.close();resolve(get.result??null)}
+  }
+ })
+ check(step,old)
+ step='CacheStorage'
+ const cache=await caches.open('suite'),item=await cache.match('/memo')
+ check(step,item?await item.text():null)
+ if(writing)await cache.put('/memo',new Response(id))
+ step='ServiceWorker'
+ const regs=await navigator.serviceWorker.getRegistrations()
+ check(step,regs.length,writing?0:1)
+ const script=new URL('sw-'+id+'.js',location.href).href
+ if(writing){
+  const reg=await navigator.serviceWorker.register(script,{scope:'./scope/'})
+  for(let i=0;i<100&&reg.active?.state!=='activated';i++)await new Promise(r=>setTimeout(r,40))
+  check(step,reg.active?.state,'activated')
+ }else check(step,regs[0].active?.scriptURL,script)
+ step='HTTP cache'
+ check(step,await (await fetch('asset',{cache:'force-cache'})).text(),id)
+ document.title='Islet-PASS-'+id+'-'+phase
+}
+test().catch(e=>document.title='Islet-FAIL '+step+' '+e.message)
+</script>

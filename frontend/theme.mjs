@@ -1,0 +1,25 @@
+import { createLightTheme } from '@fluentui/react-components'
+export const theme = {
+  ...createLightTheme({
+    10: '#031526',
+    20: '#06223c',
+    30: '#0a3359',
+    40: '#084371',
+    50: '#07538f',
+    60: '#0962ab',
+    70: '#096bc4',
+    80: '#1075d3',
+    90: '#2287e2',
+    100: '#4598ed',
+    110: '#64adf6',
+    120: '#85c2fc',
+    130: '#a7d6ff',
+    140: '#c5e5ff',
+    150: '#def0ff',
+    160: '#eff8ff',
+  }),
+  fontFamilyBase: '"Segoe UI Variable Text","Segoe UI","Microsoft YaHei UI",sans-serif',
+  borderRadiusMedium: '7px',
+  borderRadiusLarge: '10px',
+  borderRadiusXLarge: '14px',
+}

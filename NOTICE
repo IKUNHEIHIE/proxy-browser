@@ -1,0 +1,6 @@
+Proxy Browser
+Copyright 2026 IKUNHEIHIE and Proxy Browser contributors
+
+Embedded interface bundles include third-party software. Copyright and
+license notices are retained in src/app.js and src/inspect.html.
+See THIRD_PARTY.md for the scope of this distribution.

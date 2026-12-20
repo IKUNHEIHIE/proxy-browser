@@ -1,0 +1,66 @@
+<p align="center">
+  <img src="assets/proxy-browser.svg" width="88" height="88" alt="Proxy Browser">
+</p>
+
+<h1 align="center">Proxy Browser</h1>
+
+<p align="center">Windows 浏览器环境管理、隐私诊断与本地开发工具</p>
+<p align="center">Windows x64 · C# / .NET Framework · React / Fluent UI · <a href="LICENSE">Apache-2.0</a></p>
+
+Proxy Browser 让你在同一台电脑上为不同项目创建独立的浏览器环境。每个环境有自己的用户数据目录，可以分别设置代理、语言、时区和网站权限。程序无需注册账号，工作区保存在本机。
+
+![Proxy Browser 0.17 工作台，使用临时示例数据](docs/工作台017.png)
+
+## 从源码运行
+
+准备一台 Windows x64 电脑，安装 Chrome 或 Edge。构建脚本使用 Windows 的 .NET Framework 4.x 64 位 C# 编译器。仓库包含预构建的前端资源，首次编译无需安装 Node.js。
+
+```powershell
+git clone https://github.com/IKUNHEIHIE/proxy-browser.git
+Set-Location proxy-browser
+.\build.cmd release
+if ($LASTEXITCODE -eq 0) { & '.\dist\Proxy Browser.exe' }
+```
+
+也可以从 GitHub 页面下载源码 ZIP，解压后在项目根目录执行最后两行。使用不带参数的 `build.cmd` 会把程序放在项目根目录。
+
+1. 在「环境管理 → 新建环境」选择已安装的 Chrome 或 Edge，即可创建第一个环境。
+2. 如果需要独立代理，在「代理管理 → 安装 Xray」检查官方版本，安装并校验后导入节点，再将节点绑定到对应环境。无需安装 v2rayN。
+3. 点击「打开」启动浏览器。点击代理栏下方的链接可查看网络详情。关闭工作台后，程序会留在 Windows 系统托盘。单击蓝色 P 图标可唤回工作台，右键菜单可退出程序。
+
+## 功能指南
+
+| 功能 | 使用说明 |
+| --- | --- |
+| 环境与恢复 | [分组、批量启动、独立用户目录、加密快照和配置恢复](docs/0.13本地维护.md) |
+| 设备参数与权限 | [预览参数变化、查看历史、对照页面及 Worker 读数](docs/0.14参数预览与诊断.md) |
+| 代理管理 | [独立安装与更新 Xray-core、批量导入、手动订阅和节点检测](docs/0.15独立代理内核.md) |
+| 网络诊断 | [IPv4 和 IPv6 出口、地址变化与重复提示、DNS 和 WebRTC 检测](docs/0.16网络检测.md) |
+
+Chrome、Edge 和 Chrome for Testing 可用于常规测试。部分设备参数依赖可选的第三方 Chromix 内核，安装前请评估上游来源与维护风险。设备名称和 MAC 地址只在本地用于记录与调试，不修改系统或网卡。
+
+## 隐私与使用边界
+
+- **首次打开环境前请检查网络设置。** 出口 IP、DNS 和 WebRTC 检测默认开启，会访问 ipify、dnsleak.dev 和 Google STUN。可在「环境管理 → 网络检测」中关闭。启用按 IP 设置语言、时区或位置时还可能请求 ipwho.is。节点定时检查默认关闭。
+- 环境代理只配置相应浏览器，不修改系统代理或路由。系统 VPN、浏览器回环例外等仍可能影响实际路径。启动时的检测与网页加载并行，检测结果不能保证匿名或覆盖所有流量。
+- 旧版「屿境」的工作区仍在 `%LOCALAPPDATA%\IsletBrowser`。节点凭据、订阅地址和快照使用 Windows 当前用户的 DPAPI 保护。环境名称、备注、启动网址等可能以明文保存。独立用户目录不能防御同一系统账号下的恶意软件。
+- 仅用于合法的隐私管理、开发和经授权的测试。反馈问题时请使用临时环境复现，隐去 IP、凭据、订阅链接、Cookie 和个人资料。请勿上传工作区文件或快照。
+
+## 开发和测试
+
+修改前端需要 Node.js 和 npm。在 PowerShell 中运行以下命令。
+
+```powershell
+npm.cmd ci
+npm.cmd test
+.\build.cmd release
+.\tests\maintenance.cmd
+```
+
+- `frontend/` 是 React 源码。已安装本地构建依赖时，`build.cmd` 会打包前端。提交界面变更时请同步更新 `src/app.js` 和 `src/inspect.html`。
+- `src/` 包含 C# 后端、工作台资源和托盘代码。应用图标的 SVG、PNG 和 ICO 位于 `assets/`。
+- `tests\tray.cmd` 使用临时工作区测试桌面窗口与托盘。完整网络和界面测试还需要独立 Xray-core、对应浏览器及其他依赖。部分测试会联网，运行前请查看相关指南和脚本。
+
+## 许可
+
+本项目原创代码与标志采用 [Apache License 2.0](LICENSE)。第三方组件保留各自许可，详见 [NOTICE](NOTICE) 和 [第三方组件说明](THIRD_PARTY.md)。

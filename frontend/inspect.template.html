@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="__BRAND_ICON__">
+<title>Proxy Browser · 内核实测</title>
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; img-src data:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; worker-src blob:">
+<style>
+*{box-sizing:border-box}body,h1,dl,dd{margin:0}
+#root .report{background:linear-gradient(150deg,#e8f4ff,#f7fbff);min-height:100vh;color:#20364c}
+main{max-width:1080px;margin:auto;padding:30px}
+header,.brand,.row{display:flex;align-items:center;gap:10px;justify-content:space-between}
+.brand{color:#15436a;letter-spacing:-.3px}
+.report h1{display:block;margin:24px 0 10px}
+.report .fui-Card{background:white;border-color:#d6e6f5;padding:20px;gap:16px;margin:20px 0 12px}
+.report .fui-Caption1{color:#546f88}
+.report .tableWrap{overflow:auto}
+.report .fui-Table{min-width:780px}
+.report th{background:#edf6ff}
+.report td,.report th{height:40px;overflow-wrap:anywhere}
+.report tr>:last-child{width:100px}
+dl{display:grid;grid-template-columns:minmax(105px,20%) 1fr}
+dt,dd{padding:10px 0;border-bottom:1px solid #e1ecf6;overflow-wrap:anywhere}dt{color:#57718a}
+@media(max-width:700px){main{padding:14px}.row{flex-wrap:wrap}}
+</style></head>
+<body><div id="root"></div>
+<script>/* REPORT_UI */</script>
+<script>
+/* GPU_PROBE */
+const opts=new URLSearchParams(location.hash.slice(1))
+const expect=new Set((opts.get('expect')||'').split(',').filter(Boolean))
+function digest(bytes){
+ let hash=2166136261
+ for(const b of bytes)hash=Math.imul(hash^b,16777619)
+ return (hash>>>0).toString(16).padStart(8,'0')
+}
+function dimensions(){
+ const box=document.createElement('div')
+ box.style.cssText='position:fixed;top:12.25px;left:8.5px;width:142.375px;height:35.75px;visibility:hidden'
+ document.body.append(box)
+ try{
+  const rect=box.getClientRects()[0]
+  return [rect.x,rect.y,rect.width,rect.height].map(v=>v.toFixed(6)).join(' / ')
+ }finally{box.remove()}
+}
+async function audioSample(){
+ try{
+  const ctx=new OfflineAudioContext(1,8192,44100),osc=ctx.createOscillator()
+  osc.type='triangle';osc.frequency.value=1000
+  osc.connect(ctx.createDynamicsCompressor()).connect(ctx.destination)
+  osc.start()
+  const data=(await ctx.startRendering()).getChannelData(0)
+  return digest(new Uint8Array(data.buffer))
+ }catch{return '不可用'}
+}
+function sample(){
+ const create=()=>typeof document==='object'?document.createElement('canvas'):new OffscreenCanvas(4,4)
+ const result={lang:navigator.language,devices:['usb','bluetooth','hid','serial'].filter(k=>k in navigator),xr:['xr','presentation'].filter(k=>k in navigator),gpu:'gpu' in navigator}
+ result.cpu=navigator.hardwareConcurrency
+ result.languages=navigator.languages.join(' · ')
+ result.locale=Intl.DateTimeFormat().resolvedOptions().locale
+ result.zone=Intl.DateTimeFormat().resolvedOptions().timeZone
+ result.memory=navigator.deviceMemory
+ function read(fn){try{return fn()?'允许':'未读取'}catch(e){return e.name==='SecurityError'?'已限制':'异常'}}
+ const c=create(),ctx=c.getContext('2d')
+ // Reproduce a single painted pixel on an otherwise transparent canvas before drawing a full rectangle.
+ result.tiny=read(()=>{
+  const begin=performance.now()
+  ctx.fillRect(0,0,1,1)
+  if(ctx.getImageData(0,0,1,1).data[3]!==255)return false
+  for(const side of [1,2,4,16]){
+   c.width=c.height=side
+   ctx.fillRect(0,0,side,side)
+   if(ctx.getImageData(0,0,1,1).data[3]!==255||ctx.getImageData(0,0,side,side).data.length!==side*side*4)return false
+  }
+  result.ms=Math.round(performance.now()-begin)
+  return true
+ })
+ c.width=c.height=64
+ result.canvas=read(()=>{ctx.fillRect(0,0,64,64);return ctx.getImageData(0,0,64,64).data.length===16384})
+ if(c.toDataURL)result.exported=read(()=>c.toDataURL().startsWith('data:image/'))
+ try{
+  c.width=240;c.height=64
+  const g=ctx.createLinearGradient(0,0,240,64)
+  g.addColorStop(0,'#146f77');g.addColorStop(1,'#eca65c')
+  ctx.fillStyle=g;ctx.fillRect(0,0,240,64)
+  ctx.fillStyle='#162743';ctx.font='21px Arial';ctx.fillText('Islet / Canvas 012345',12.5,38.5)
+  result.pixels=digest(ctx.getImageData(0,0,240,64).data)
+ }catch{result.pixels='不可读取'}
+ try{
+  const widths=['Arial','Georgia','Consolas','Calibri','Cambria','Segoe UI','Tahoma','Verdana','Microsoft YaHei'].map(font=>{
+   ctx.font='24px "'+font+'", monospace'
+   return ctx.measureText('Islet Aa0 中').width
+  })
+  result.fonts=digest(new Uint8Array(new Float64Array(widths).buffer))
+ }catch{result.fonts='不可读取'}
+ for(const api of ['webgl','webgl2']){
+  try{
+   const gl=create().getContext(api)
+   result[api]=gl?'可用':'不可用'
+   if(gl){
+    const ext=gl.getExtension('WEBGL_debug_renderer_info')
+    if(ext){
+     const renderer=gl.getParameter(ext.UNMASKED_RENDERER_WEBGL)
+     result[api==='webgl'?'renderer':'renderer2']=renderer
+     result[api+'Vendor']=gl.getParameter(ext.UNMASKED_VENDOR_WEBGL)
+    }
+   }
+   gl?.getExtension('WEBGL_lose_context')?.loseContext()
+  }catch{result[api]='异常'}
+ }
+ return result
+}
+function workerSample(){
+ return new Promise(resolve=>{
+  let worker,url,timer,partial=null
+  function finish(r){clearTimeout(timer);worker?.terminate();if(url)URL.revokeObjectURL(url);resolve(r)}
+  try{
+   // Keep synchronous measurements available even when the driver stalls during device creation.
+   url=URL.createObjectURL(new Blob([digest.toString(),'\nconst result=('+sample.toString()+')();postMessage(result);\n(',
+    readAdapter.toString(),')().then(adapter=>postMessage({adapter}))'],{type:'text/javascript'}))
+   worker=new Worker(url)
+   worker.onmessage=e=>{
+    if(e.data.adapter)finish({...partial,adapter:e.data.adapter})
+    else partial={...e.data,adapter:{state:'检测超时'}}
+   }
+   worker.onerror=()=>finish(partial)
+   timer=setTimeout(()=>finish(partial),6000)
+  }catch{finish(null)}
+ })
+}
+function visible(list){return list?.length?list.join(' · '):'未暴露'}
+const main=sample()
+const rects=dimensions()
+function expectedZone(){
+ const zone=opts.get('tz')
+ if(!zone)return null
+ try{return new Intl.DateTimeFormat('en',{timeZone:zone}).resolvedOptions().timeZone}catch{return zone}
+}
+ const permissions=[['camera','摄像头'],['microphone','麦克风'],['local-network','局域网'],['loopback-network','本机回环']]
+ const permissionChecks=Promise.all(permissions.map(async ([name])=>{
+  try{return (await navigator.permissions.query({name})).state}catch{return 'unsupported'}
+ }))
+function render(worker,audio,permissionValues){
+ let total=0,fail=0
+ const rows=[]
+ function row(key,title,left,right,desired,both=true){
+  let status='观察',cls='ref'
+  if(['fonts','renderer','renderer2','vendor','vendor2','adapter','model','pixels','cpu','tz','memory'].includes(key)&&right!=null&&left!==right){status='两端不同';cls='fail'}
+  if(desired!=null&&(expect.has(key)||['lang','zoom','cpu','tz','memory','screen','available','media','tiny','fonts','pixels','warp','color','model'].includes(key))){
+   total++
+   const ok=desired==='digest'?/^[a-f0-9]{8}$/.test(left)&&right===left:
+     desired==='warp'?/Microsoft Basic Render Driver/i.test(left)&&right===left:
+     left===desired&&(!both||right===desired)
+   status=ok?'符合':!worker&&both?'待确认':'请核对'
+   cls=ok?'ok':'fail'
+   if(!ok)fail++
+  }
+  const target=status==='观察'||status==='两端不同'?null:desired
+  const expected=target==='digest'?'两端摘要相同':target==='warp'?'Microsoft WARP':
+   key==='model'&&target?opts.get('model'):target
+  rows.push({title,expected,left,right,status,cls})
+ }
+ permissions.forEach(([key,title],i)=>{
+  const shown={granted:'允许',denied:'禁止',prompt:'询问'}[permissionValues[i]]||'无法查询'
+  if(opts.get(key)==='deny')expect.add(key)
+  row(key,title+'权限',shown,null,'禁止',false)
+ })
+ row('canvas','Canvas 像素读取',main.canvas,worker?.canvas,'已限制')
+ const display=opts.get('screen')
+ row('tiny','Canvas 1 × 1 及小画布',main.tiny,worker?.tiny,display?(expect.has('canvas')?'已限制':'允许'):null)
+ if(main.ms!=null)row('time','小画布耗时 (ms)',main.ms,worker?.ms,null)
+ row('canvas','Canvas 图片导出',main.exported,null,'已限制',false)
+ const pageOnly=expect.has('pageGL')
+ const warp=opts.get('warp')==='1'
+ const color={srgb:[24,'sRGB','SDR'],p3:[24,'P3','SDR'],hdr10:[30,'P3','HDR']}[opts.get('color')]
+ const media=q=>matchMedia('('+q+')').matches
+ const gamut=media('color-gamut: rec2020')?'Rec. 2020':media('color-gamut: p3')?'P3':media('color-gamut: srgb')?'sRGB':'未知'
+ const range=key=>media(key+': high')?'HDR':media(key+': standard')?'SDR':'未知'
+ const bits=[8,10,12,16].find(n=>media('color: '+n))??'其他'
+ row(warp?'warp':'renderer','WebGL 1 渲染器',main.renderer||'不可见',worker?.renderer,warp?'warp':null)
+ row(warp?'warp':'renderer2','WebGL 2 渲染器',main.renderer2||'不可见',worker?.renderer2,warp?'warp':null)
+ row('vendor','WebGL 1 厂商',main.webglVendor||'不可见',worker?.webglVendor,null)
+ row('vendor2','WebGL 2 厂商',main.webgl2Vendor||'不可见',worker?.webgl2Vendor,null)
+ const model=opts.get('model')?{name:opts.get('model'),architecture:opts.get('arch')}:null
+ const gpuValue=(a)=>a?.state==='可用'?[a.vendor||'未公开',a.architecture||'未公开'].join(' / '):a?.state
+ const gpuType=(a)=>a?.state==='可用'?(!a.ready?'创建设备失败':a.fallback===false?'硬件适配器':a.fallback?'回退适配器':'未知'):a?.state
+ const gpuDetails=a=>a?.state==='可用'?[a.device,a.description].filter(Boolean).join(' / ')||'未公开':a?.state
+ row('adapter','WebGPU 厂商与架构',gpuValue(main.adapter),gpuValue(worker?.adapter),null)
+ row('adapter','WebGPU 设备与描述',gpuDetails(main.adapter),gpuDetails(worker?.adapter),null)
+ row('adapter','WebGPU 设备创建',gpuType(main.adapter),gpuType(worker?.adapter),null)
+ row('model','WebGL 与 WebGPU',graphicsStatus(main,model),worker?graphicsStatus(worker,model):null,model?'型号与架构相容':null)
+ row('color','色深 (colorDepth)',screen.colorDepth,null,color?.[0],false)
+ row('color','像素深度 (pixelDepth)',screen.pixelDepth,null,color?.[0],false)
+ row('color','CSS 每通道位数',bits,null,color?color[0]/3:null,false)
+ row('color','色域 (color-gamut)',gamut,null,color?.[1],false)
+ row('color','动态范围 (dynamic-range)',range('dynamic-range'),null,color?.[2],false)
+ row('video','视频动态范围',range('video-dynamic-range'),null,null,false)
+ row(pageOnly?'pageGL':'gl',pageOnly?'WebGL · 仅核对页面':'WebGL',main.webgl,worker?.webgl,'不可用',!pageOnly)
+ row(pageOnly?'pageGL':'gl',pageOnly?'WebGL 2 · 仅核对页面':'WebGL 2',main.webgl2,worker?.webgl2,'不可用',!pageOnly)
+ row('devices','外设接口',visible(main.devices),worker&&visible(worker.devices),'未暴露')
+ row('xr','XR 与投屏',visible(main.xr),null,'未暴露',false)
+ row('motion','减少动态效果',matchMedia('(prefers-reduced-motion: reduce)').matches?'偏好减少':'无偏好',null,'偏好减少',false)
+ row('lang','语言',main.lang,worker?.lang,opts.get('lang')||null)
+ row('languages','语言列表',main.languages,worker?.languages,null)
+ row('locale','日期格式区域',main.locale,worker?.locale,null)
+ row('zoom','设备像素比',devicePixelRatio,null,opts.get('zoom')?Number(opts.get('zoom')):null,false)
+ row('gpu','WebGPU 接口',main.gpu?'可见':'未暴露',worker?(worker.gpu?'可见':'未暴露'):null,null)
+ row('cpu','逻辑处理器',main.cpu,worker?.cpu,opts.get('cpu')?Number(opts.get('cpu')):null)
+ row('tz','时区',main.zone,worker?.zone,expectedZone())
+ row('memory','设备内存 (GiB)',main.memory??'—',worker?.memory,opts.get('ram')?Number(opts.get('ram')):null)
+ const [width,height]=(display||'').split('x').map(Number)
+ row('screen','屏幕分辨率 (CSS px)',screen.width+'x'+screen.height,null,display,false)
+ row('available','可用区域 (CSS px)',screen.availWidth+'x'+screen.availHeight,null,display?width+'x'+(height-48):null,false)
+ const matches=matchMedia('(device-width: '+screen.width+'px) and (device-height: '+screen.height+'px)').matches
+ row('media','CSS 与屏幕尺寸',matches?'一致':'不同',null,display?'一致':null,false)
+ row('pixels','Canvas 像素摘要',main.pixels,worker?.pixels,display&&!expect.has('canvas')?'digest':null)
+ row('audio','离线音频摘要',audio,null,null)
+ row('fonts','文本宽度摘要',main.fonts,worker?.fonts,display?'digest':null)
+ row('rects','元素矩形 (CSS px)',rects,null,null)
+ const facts=[['浏览器标识',navigator.userAgent],['系统平台',navigator.platform],['语言列表',navigator.languages.join(' · ')],['时区',Intl.DateTimeFormat().resolvedOptions().timeZone],['屏幕分辨率',screen.width+' × '+screen.height+' CSS px'],['窗口 / 可视区域',outerWidth+' × '+outerHeight+' / '+innerWidth+' × '+innerHeight],['逻辑处理器',navigator.hardwareConcurrency],['WebGL 渲染器',main.renderer||'不可见'],['Cookie',navigator.cookieEnabled?'已启用':'未启用']]
+ const issues=compatibility(main,worker,{width:screen.width,height:screen.height,availWidth:screen.availWidth,availHeight:screen.availHeight,innerWidth,innerHeight,outerWidth,outerHeight},warp)
+ window.renderReport({rows,facts,total,fail,issues},()=>{
+    document.body.dataset.notices=issues.length
+    document.body.dataset.checks=total
+    document.body.dataset.mismatch=fail
+    document.body.dataset.worker=worker?'ready':'missing'
+ })
+}
+Promise.all([workerSample(),Promise.race([audioSample(),new Promise(r=>setTimeout(()=>r('超时'),3500))]),readAdapter(),
+  Promise.race([permissionChecks,new Promise(resolve=>setTimeout(()=>resolve([]),3000))])])
+ .then(([w,a,adapter,values])=>{main.adapter=adapter;render(w,a,values);addEventListener('resize',()=>render(w,a,values))})
+</script></body></html>
+
+
